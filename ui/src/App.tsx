@@ -9,7 +9,7 @@ import { McpGuideModal } from './components/McpGuideModal';
 import { OverviewView } from './components/OverviewView';
 import { PaletteModal } from './components/PaletteModal';
 import { ProcessMonitorView } from './components/ProcessMonitorView';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsPanel, type SettingsSection } from './components/SettingsPanel';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
@@ -34,7 +34,6 @@ import {
   type RuntimeOverviewSnapshot,
   type SidebarFilter,
   type SidebarSort,
-  type ThemeId,
 } from './types';
 
 interface AppProps {
@@ -60,10 +59,13 @@ export const App: React.FC<AppProps> = ({
   const [prefs, setPrefs] = useState<AppPreferences>(DEFAULT_PREFERENCES);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [dataDir, setDataDir] = useState('');
+  const [appVersion, setAppVersion] = useState('0.1.0');
   const [refreshing, setRefreshing] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('all');
+  const initialOpenSettingsRef = useRef(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
@@ -97,6 +99,12 @@ export const App: React.FC<AppProps> = ({
       setRegistry(payload.registry);
       setPrefs(payload.preferences);
       setDataDir(payload.dataDir);
+      if (payload.version) setAppVersion(payload.version);
+      if (payload.openSettings && !initialOpenSettingsRef.current) {
+        initialOpenSettingsRef.current = true;
+        setSettingsSection('all');
+        setSettingsOpen(true);
+      }
       setPrefsLoaded(true);
     } catch (e) {
       showToast(`加载应用清册失败：${e instanceof Error ? e.message : String(e)}`, 'error');
@@ -249,6 +257,10 @@ export const App: React.FC<AppProps> = ({
           setShortcutsOpen(false);
           return;
         }
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
       }
       // Alt+← / Alt+→ 历史前进与后退
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -310,6 +322,12 @@ export const App: React.FC<AppProps> = ({
       if (key === '/') {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (key === ',') {
+        e.preventDefault();
+        setSettingsSection('all');
+        setSettingsOpen((v) => !v);
       }
     };
 
@@ -331,6 +349,7 @@ export const App: React.FC<AppProps> = ({
     hostBridge.canZoomUi,
     addModalOpen,
     shortcutsOpen,
+    settingsOpen,
     prefs.uiZoom,
     prefs.sidebarCollapsed,
     updatePrefs,
@@ -504,27 +523,26 @@ export const App: React.FC<AppProps> = ({
         sidebarCollapsed={prefs.sidebarCollapsed}
         activeApp={activeApp}
         activeView={prefs.activeView}
-        themeId={prefs.theme}
-        uiZoom={prefs.uiZoom}
         refreshing={refreshing}
+        settingsOpen={settingsOpen}
         showWindowControls={hostBridge.canControlWindow}
         windowMaximized={windowMaximized}
-        canZoomUi={hostBridge.canZoomUi}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         onGoBack={handleGoBack}
         onGoForward={handleGoForward}
         onToggleSidebar={() => updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
         onSelectView={(v: MainView) => updatePrefs({ activeView: v })}
-        onChangeTheme={(theme: ThemeId) => updatePrefs({ theme })}
-        onChangeZoom={(uiZoom: number) => updatePrefs({ uiZoom })}
         onRefresh={() => {
           void loadBootstrap();
           void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
         }}
         onOpenAddModal={() => setAddModalOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onToggleSettings={() => {
+          setSettingsSection('all');
+          setSettingsOpen((v) => !v);
+        }}
         onMinimizeWindow={() => void hostBridge.minimizeWindow()}
         onToggleMaximizeWindow={() =>
           void hostBridge.toggleMaximizeWindow().then(setWindowMaximized)
@@ -759,8 +777,13 @@ export const App: React.FC<AppProps> = ({
         embeddedApps={Math.max(runtime.embeddedAppCount, embeddedAppIds.length)}
         totalProcesses={runtime.totalProcessCount}
         totalMemoryBytes={runtime.totalMemoryBytes}
+        theme={prefs.theme}
         uiZoom={prefs.uiZoom}
         dataDir={dataDir}
+        onOpenAppearanceSettings={() => {
+          setSettingsSection('appearance');
+          setSettingsOpen(true);
+        }}
       />
 
       {addModalOpen && (
@@ -790,10 +813,22 @@ export const App: React.FC<AppProps> = ({
       )}
 
       {settingsOpen && (
-        <SettingsModal
+        <SettingsPanel
           prefs={prefs}
           dataDir={dataDir}
+          version={appVersion}
+          canZoomUi={hostBridge.canZoomUi}
+          initialSection={settingsSection}
           onUpdatePrefs={updatePrefs}
+          onOpenDataDir={() => {
+            if (!dataDir) return;
+            void transport
+              .openInExplorer(dataDir)
+              .catch((e) =>
+                showToast(`打开数据目录失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+              );
+          }}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -874,6 +909,7 @@ export const App: React.FC<AppProps> = ({
                 setAddModalOpen(true);
                 break;
               case 'action:settings':
+                setSettingsSection('all');
                 setSettingsOpen(true);
                 break;
               case 'action:shortcuts':

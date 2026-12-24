@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatMemoryMb } from '../types';
+import { formatMemoryMb, themeLabel, type ThemeId } from '../types';
 
 interface StatusBarProps {
   totalApps: number;
@@ -7,8 +7,10 @@ interface StatusBarProps {
   embeddedApps: number;
   totalProcesses: number;
   totalMemoryBytes: number;
+  theme: ThemeId;
   uiZoom: number;
   dataDir: string;
+  onOpenAppearanceSettings?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -17,8 +19,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   embeddedApps,
   totalProcesses,
   totalMemoryBytes,
+  theme,
   uiZoom,
   dataDir,
+  onOpenAppearanceSettings,
 }) => {
   return (
     <footer className="ap-statusbar">
@@ -43,7 +47,23 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </div>
       <div className="ap-status-group ap-mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
         <span title={dataDir}>私有目录隔离</span>
-        <span>缩放 {Math.round(uiZoom * 100)}%</span>
+        {onOpenAppearanceSettings ? (
+          <button
+            type="button"
+            className="ap-status-btn ap-mono"
+            onClick={onOpenAppearanceSettings}
+            title="点击打开设置面板调整主题与原生缩放 (Ctrl+,)"
+            aria-label="外观与缩放设置"
+          >
+            <span>{themeLabel(theme)}</span>
+            <span>·</span>
+            <span>缩放 {Math.round(uiZoom * 100)}%</span>
+          </button>
+        ) : (
+          <span>
+            {themeLabel(theme)} · 缩放 {Math.round(uiZoom * 100)}%
+          </span>
+        )}
       </div>
     </footer>
   );

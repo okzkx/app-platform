@@ -298,25 +298,52 @@ describe('App workbench shell', () => {
     render(<App transport={transport} hostBridge={hostBridge} />);
 
     await waitFor(() => {
-      expect(screen.getByText('130%')).toBeInTheDocument();
+      expect(screen.getByText('缩放 130%')).toBeInTheDocument();
     });
 
     // 确认未在 prefsLoaded 前用默认 1.0 调用 setUiZoom 造成闪烁
     expect(setUiZoom).toHaveBeenCalledWith(1.3);
     expect(setUiZoom).not.toHaveBeenCalledWith(1.0);
+
+    // 确认顶栏已减负：未在页面顶栏堆放主题单选框或缩放步进按钮
+    expect(screen.queryByRole('radiogroup', { name: '主题切换' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '原生界面缩放' })).not.toBeInTheDocument();
   });
 
-  it('switches themes, controls borderless window buttons, and adds an app', async () => {
-    const { transport, hostBridge, closeWindow } = createMockHarness(1.0);
+  it('switches themes and zoom inside dedicated SettingsPanel, controls window buttons, and adds an app', async () => {
+    const { transport, hostBridge, setUiZoom, closeWindow } = createMockHarness(1.0);
     render(<App transport={transport} hostBridge={hostBridge} />);
 
     await waitFor(() => {
       expect(screen.getAllByText('bevy (ash_renderer)').length).toBeGreaterThan(0);
     });
 
-    // 切换深色主题
-    fireEvent.click(screen.getByRole('radio', { name: '深色' }));
+    // 打开右侧独立设置面板并切换深色主题与 120% 缩放
+    fireEvent.click(screen.getByRole('button', { name: '设置面板' }));
+    expect(screen.getByRole('dialog', { name: '设置面板' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /深色石墨/ }));
     expect(document.documentElement.dataset.theme).toBe('dark');
+
+    fireEvent.click(screen.getByRole('radio', { name: '120%' }));
+    await waitFor(() => {
+      expect(setUiZoom).toHaveBeenCalledWith(1.2);
+      expect(screen.getByText('缩放 120%')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '放大界面' }));
+    await waitFor(() => {
+      expect(setUiZoom).toHaveBeenCalledWith(1.3);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '还原 100%' }));
+    await waitFor(() => {
+      expect(setUiZoom).toHaveBeenCalledWith(1.0);
+    });
+
+    // 关闭设置面板
+    fireEvent.click(screen.getByRole('button', { name: '关闭设置面板' }));
+    expect(screen.queryByRole('dialog', { name: '设置面板' })).not.toBeInTheDocument();
 
     // 打开添加弹窗并添加一个普通桌面软件
     fireEvent.click(screen.getByRole('button', { name: /添加应用/ }));
@@ -350,7 +377,7 @@ describe('App workbench shell', () => {
     expect(screen.getByLabelText('过滤日志关键词')).toBeInTheDocument();
   });
 
-  it('switches to ProcessMonitorView and opens SettingsModal for exit policy', async () => {
+  it('switches to ProcessMonitorView and manages platform settings via SettingsPanel and shortcuts', async () => {
     const { transport, hostBridge } = createMockHarness(1.0);
     render(<App transport={transport} hostBridge={hostBridge} />);
 
@@ -361,8 +388,36 @@ describe('App workbench shell', () => {
     fireEvent.click(screen.getByRole('tab', { name: /运行与进程/ }));
     expect(screen.getByText('运行与进程总控台')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '平台设置' }));
+    // 通过 Ctrl+, 打开设置面板并核验退出策略、轮询预设、打开目录与安全恢复默认
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+    expect(screen.getByRole('dialog', { name: '设置面板' })).toBeInTheDocument();
     expect(screen.getByText('平台退出时的进程回收策略')).toBeInTheDocument();
+
+    // 切换到「性能与内嵌」分类并点选 3000 ms 省电档位
+    fireEvent.click(screen.getByRole('tab', { name: '性能与内嵌' }));
+    fireEvent.click(screen.getByRole('button', { name: /3000 ms/ }));
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pollIntervalMs: 3000 }),
+    );
+
+    // 切换到「数据与快捷」分类，验证打开私有目录与二次确认恢复默认
+    fireEvent.click(screen.getByRole('tab', { name: '数据与快捷' }));
+    fireEvent.click(screen.getByRole('button', { name: /打开目录/ }));
+    expect(transport.openInExplorer).toHaveBeenCalledWith('C:\\Temp\\ap-test');
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认恢复默认' }));
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ theme: 'light', uiZoom: 1.0, pollIntervalMs: 1500 }),
+    );
+
+    // 按 ESC 关闭设置面板，再点底栏外观与缩放按钮直达「外观与缩放」分类
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '设置面板' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '外观与缩放设置' }));
+    expect(screen.getByRole('dialog', { name: '设置面板' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '外观与缩放' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('mounts embedded MCP iframe on selecting tauri_mcp app and keeps it alive when switching away', async () => {

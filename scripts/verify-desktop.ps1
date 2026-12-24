@@ -6,6 +6,8 @@ param(
   [string]$SingleView = '',
   [string]$SelectedAppId = 'app_demo_bevy',
   [string]$Theme = 'light',
+  [double]$Zoom = 1.0,
+  [switch]$OpenSettings,
   [int]$WaitSeconds = 5
 )
 
@@ -67,7 +69,8 @@ function Invoke-SinglePerspective(
   [string]$Theme,
   [double]$Zoom,
   [bool]$Maximized,
-  [string]$ActiveView
+  [string]$ActiveView,
+  [bool]$WithSettings = $false
 ) {
   $stateDir = Join-Path $env:TEMP "$OutPrefix-state-$Tag-$(Get-Random)"
   New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
@@ -255,7 +258,11 @@ function Invoke-SinglePerspective(
     $beforeMcpPids[$n] = @(Get-Process -Name $n -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
   }
 
-  $proc = Start-Process -FilePath $ExePath -ArgumentList @('--state-dir', $stateDir) -PassThru
+  $launchArgs = @('--state-dir', $stateDir)
+  if ($WithSettings) {
+    $launchArgs += '--open-settings'
+  }
+  $proc = Start-Process -FilePath $ExePath -ArgumentList $launchArgs -PassThru
   try {
     $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 80; $i++) {
@@ -323,9 +330,16 @@ function Invoke-SinglePerspective(
 }
 
 if (-not [string]::IsNullOrWhiteSpace($SingleView)) {
-  Invoke-SinglePerspective -Tag "$SingleView-$Theme" -Theme $Theme -Zoom 1.0 -Maximized $false -ActiveView $SingleView
+  $suffix = if ($OpenSettings) { "-settings" } else { "" }
+  $zoomTag = if ([math]::Abs($Zoom - 1.0) -gt 0.01) { "-" + [int][math]::Round($Zoom * 100) } else { "" }
+  Invoke-SinglePerspective -Tag "$SingleView-$Theme$zoomTag$suffix" -Theme $Theme -Zoom $Zoom -Maximized $false -ActiveView $SingleView -WithSettings ([bool]$OpenSettings)
 } else {
-  Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
-  Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench'
-  Invoke-SinglePerspective -Tag 'dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
+  Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
+  Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench' -WithSettings $false
+  Invoke-SinglePerspective -Tag 'dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
+  if ($OpenSettings) {
+    Invoke-SinglePerspective -Tag 'settings-warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
+    Invoke-SinglePerspective -Tag 'settings-dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
+    Invoke-SinglePerspective -Tag 'settings-warm-130' -Theme 'light' -Zoom 1.3 -Maximized $false -ActiveView 'workbench' -WithSettings $true
+  }
 }

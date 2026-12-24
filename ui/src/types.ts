@@ -19,6 +19,17 @@ export function clampUiZoom(zoom: number): number {
   return Math.round(clamped * 100) / 100;
 }
 
+export function themeLabel(theme: ThemeId): string {
+  switch (theme) {
+    case 'light':
+      return '暖纸';
+    case 'dark':
+      return '深色';
+    case 'warm_beige':
+      return '羊皮纸';
+  }
+}
+
 export function appKindLabel(kind: AppKind): string {
   switch (kind) {
     case 'source_exe':
@@ -161,6 +172,7 @@ export interface BootstrapPayload {
   preferences: AppPreferences;
   dataDir: string;
   version: string;
+  openSettings?: boolean;
 }
 
 export interface AddAppResult {
