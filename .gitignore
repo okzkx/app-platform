@@ -1,0 +1,21 @@
+# Rust / Cargo
+/target
+/src-tauri/target
+**/*.rs.bk
+
+# Node / Frontend
+/node_modules
+/dist
+/dist-mcp
+*.tsbuildinfo
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Verification artifacts & local state
+/.verify-tmp
+/verify-*.png
