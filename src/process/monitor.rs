@@ -46,6 +46,7 @@ pub struct ProcessMonitor {
     event_seq: Arc<AtomicU64>,
     event_cb: Arc<Mutex<Option<RuntimeEventCallback>>>,
     window_visible: Arc<AtomicBool>,
+    poll_interval_ms: Arc<AtomicU64>,
     stop_flag: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
 }
@@ -71,6 +72,7 @@ impl ProcessMonitor {
             event_seq: Arc::new(AtomicU64::new(1)),
             event_cb: Arc::new(Mutex::new(None)),
             window_visible: Arc::new(AtomicBool::new(true)),
+            poll_interval_ms: Arc::new(AtomicU64::new(1500)),
             stop_flag: Arc::new(AtomicBool::new(false)),
             started: Arc::new(AtomicBool::new(false)),
         }
@@ -90,6 +92,16 @@ impl ProcessMonitor {
 
     pub fn set_window_visible(&self, visible: bool) {
         self.window_visible.store(visible, Ordering::Relaxed);
+    }
+
+    /// 运行期热更新后台进程轮询间隔（自动钳位到 800–5000ms，下一轮采样立即生效）。
+    pub fn set_poll_interval_ms(&self, interval_ms: u64) {
+        self.poll_interval_ms
+            .store(interval_ms.clamp(800, 5000), Ordering::Relaxed);
+    }
+
+    pub fn poll_interval_ms(&self) -> u64 {
+        self.poll_interval_ms.load(Ordering::Relaxed)
     }
 
     pub fn register_mcp_pid(&self, app_id: &str, pid: u32) {
@@ -269,6 +281,7 @@ impl ProcessMonitor {
         launcher: AppLauncher,
         base_interval_ms: u64,
     ) {
+        self.set_poll_interval_ms(base_interval_ms);
         if self
             .started
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -279,23 +292,32 @@ impl ProcessMonitor {
         self.stop_flag.store(false, Ordering::SeqCst);
 
         let monitor = self.clone();
-        let active_ms = base_interval_ms.clamp(800, 5000);
-        let idle_ms = (active_ms * 3).clamp(3500, 8000);
 
         thread::spawn(move || {
             while !monitor.stop_flag.load(Ordering::Relaxed) {
                 if let Ok(reg) = store.load_registry() {
                     let _ = monitor.poll_once(&reg.apps, &launcher, false);
                 }
+                let active_ms = monitor.poll_interval_ms().clamp(800, 5000);
+                let idle_ms = (active_ms * 3).clamp(3500, 8000);
                 let sleep_ms = if monitor.window_visible.load(Ordering::Relaxed) {
                     active_ms
                 } else {
                     idle_ms
                 };
-                // 分段睡眠以便停止信号在 150ms 内快速响应
+                // 分段睡眠以便停止信号与新轮询间隔在 150ms 内快速响应
                 let mut waited = 0u64;
                 while waited < sleep_ms && !monitor.stop_flag.load(Ordering::Relaxed) {
-                    let step = (sleep_ms - waited).min(150);
+                    let live_active = monitor.poll_interval_ms().clamp(800, 5000);
+                    let live_target = if monitor.window_visible.load(Ordering::Relaxed) {
+                        live_active
+                    } else {
+                        (live_active * 3).clamp(3500, 8000)
+                    };
+                    if waited >= live_target {
+                        break;
+                    }
+                    let step = (live_target - waited).min(150);
                     thread::sleep(Duration::from_millis(step));
                     waited += step;
                 }
@@ -785,5 +807,17 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(events.iter().any(|e| e.kind == "started"));
         assert!(events.iter().any(|e| e.kind == "external_detected"));
+    }
+
+    #[test]
+    fn updates_poll_interval_dynamically_with_clamp() {
+        let monitor = ProcessMonitor::new();
+        assert_eq!(monitor.poll_interval_ms(), 1500);
+        monitor.set_poll_interval_ms(200);
+        assert_eq!(monitor.poll_interval_ms(), 800);
+        monitor.set_poll_interval_ms(2500);
+        assert_eq!(monitor.poll_interval_ms(), 2500);
+        monitor.set_poll_interval_ms(99_999);
+        assert_eq!(monitor.poll_interval_ms(), 5000);
     }
 }

@@ -13,7 +13,8 @@ describe('PLATFORM_SHORTCUTS single source of truth', () => {
       ids.add(s.id);
       combos.add(s.combo.toLowerCase());
     }
-    expect(PLATFORM_SHORTCUTS.length).toBeGreaterThanOrEqual(10);
+    expect(PLATFORM_SHORTCUTS.length).toBeGreaterThanOrEqual(11);
+    expect(combos.has('ctrl+,')).toBe(true);
   });
 });
 

@@ -68,6 +68,13 @@ export const PLATFORM_SHORTCUTS: readonly ShortcutDef[] = [
     description: '展开或收起左侧应用监控栏',
   },
   {
+    id: 'settings.open',
+    combo: 'Ctrl+,',
+    keyLabel: 'Ctrl + ,',
+    category: '视图与布局',
+    description: '打开或关闭设置面板（主题、缩放与平台偏好）',
+  },
+  {
     id: 'zoom.in',
     combo: 'Ctrl+=',
     keyLabel: 'Ctrl + =',

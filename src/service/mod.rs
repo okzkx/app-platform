@@ -53,6 +53,8 @@ pub struct BootstrapPayload {
     pub preferences: AppPreferences,
     pub data_dir: String,
     pub version: String,
+    #[serde(default)]
+    pub open_settings: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,12 +81,16 @@ pub struct AppPlatformService {
     builder: BuildRunner,
     monitor: ProcessMonitor,
     mcp_host: McpHostManager,
+    open_settings: bool,
 }
 
 impl AppPlatformService {
     pub fn new(opts: &CliOptions) -> Result<Self> {
         let store = RegistryStore::open(opts.state_dir.as_deref())?;
         let monitor = ProcessMonitor::new();
+        if let Ok(prefs) = store.load_preferences() {
+            monitor.set_poll_interval_ms(prefs.poll_interval_ms);
+        }
         monitor.set_window_title_provider(Arc::new(crate::process::collect_window_titles_for_pids));
         Ok(Self {
             store: Arc::new(store),
@@ -92,6 +98,7 @@ impl AppPlatformService {
             builder: BuildRunner::new(),
             monitor,
             mcp_host: McpHostManager::new(),
+            open_settings: opts.open_settings,
         })
     }
 
@@ -532,6 +539,7 @@ impl AppPlatformService {
             preferences,
             data_dir: normalize_path_str(self.store.data_dir()),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            open_settings: self.open_settings,
         })
     }
 
@@ -544,7 +552,9 @@ impl AppPlatformService {
     }
 
     pub fn save_preferences(&self, prefs: AppPreferences) -> Result<AppPreferences> {
-        self.store.save_preferences(&prefs)
+        let saved = self.store.save_preferences(&prefs)?;
+        self.monitor.set_poll_interval_ms(saved.poll_interval_ms);
+        Ok(saved)
     }
 
     pub fn detect_single_path(&self, raw_path: &str) -> Result<DetectedAppCandidate> {
@@ -1125,5 +1135,26 @@ mod tests {
 
         let after = svc.remove_work_set("ws_dev").unwrap();
         assert!(after.work_sets.is_empty());
+    }
+
+    #[test]
+    fn save_preferences_hot_updates_monitor_poll_interval_and_bootstrap_flags() {
+        let state_tmp = TempDir::new().unwrap();
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            open_settings: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let boot = svc.bootstrap().unwrap();
+        assert!(boot.open_settings);
+        assert_eq!(svc.monitor().poll_interval_ms(), 1500);
+
+        let mut next = boot.preferences;
+        next.poll_interval_ms = 3000;
+        let saved = svc.save_preferences(next).unwrap();
+        assert_eq!(saved.poll_interval_ms, 3000);
+        assert_eq!(svc.monitor().poll_interval_ms(), 3000);
     }
 }
