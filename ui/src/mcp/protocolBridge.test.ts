@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppPlatformTransport } from '../transport';
-import { buildMcpHostContext } from './hostContext';
+import { buildMcpHostContext, hasNativeWarmPaperMultiSurface } from './hostContext';
 import {
   buildHostContextChangedNotification,
   handleEmbeddedMcpMessage,
@@ -25,6 +25,18 @@ describe('SEP-1865 MCP host bridge & theme sync', () => {
     const notif = buildHostContextChangedNotification('dark');
     expect(notif.method).toBe('ui/notifications/host-context-changed');
     expect(notif.params.theme).toBe('dark');
+
+    // 针对已自带多表面暖纸兜底的子应用（projects-mgr / dsh-dashboard），light/dark 清空 secondary 避免漂白顶栏与侧栏
+    expect(
+      hasNativeWarmPaperMultiSurface('--bg-rail: var(--color-background-secondary, #f4efd2); --bg-topbar: #f2eccd;'),
+    ).toBe(true);
+    expect(hasNativeWarmPaperMultiSurface('--bg-surface: var(--color-background-secondary, #f6f7f9);')).toBe(false);
+
+    const warmNative = buildMcpHostContext('light', { preserveNativeSecondary: true });
+    expect(warmNative.styles.variables['--color-background-primary']).toBe('#f8f4d8');
+    expect(warmNative.styles.variables['--color-background-secondary']).toBe('');
+    expect(buildMcpHostContext('dark', { preserveNativeSecondary: true }).styles.variables['--color-background-secondary']).toBe('');
+    expect(buildMcpHostContext('warm_beige', { preserveNativeSecondary: true }).styles.variables['--color-background-secondary']).toBe('#fffdf7');
   });
 
   it('handles ui/initialize, tools/call, and notifications cleanly', async () => {

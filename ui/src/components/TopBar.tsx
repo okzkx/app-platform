@@ -64,7 +64,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header
-      className={`ap-topbar ${showWindowControls ? 'has-win-controls' : ''}`}
+      className={`ap-topbar ${showWindowControls ? 'has-win-controls' : ''} ${
+        activeApp ? 'has-active-app' : ''
+      }`}
       data-tauri-drag-region={showWindowControls ? 'deep' : undefined}
     >
       <div className="ap-topbar-left">
@@ -79,7 +81,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
 
         {onGoBack && onGoForward && (
-          <div style={{ display: 'inline-flex', gap: 2 }}>
+          <div className="ap-nav-btns">
             <button
               type="button"
               className="ap-icon-btn"
@@ -115,7 +117,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span className="ap-active-name" title={activeApp.entryPath}>
                 {activeApp.name}
               </span>
-              <span className="ap-badge is-accent">{appKindLabel(activeApp.kind)}</span>
+              <span className="ap-pill ap-topbar-pill">{appKindLabel(activeApp.kind)}</span>
             </div>
           </>
         )}
@@ -131,7 +133,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSelectView('workbench')}
           >
             <IconWorkbench size={13} />
-            <span>应用工作台</span>
+            <span className="ap-topic-tab-label" data-label="应用工作台">
+              应用工作台
+            </span>
           </button>
           <button
             type="button"
@@ -141,7 +145,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSelectView('processes')}
           >
             <IconActivity size={13} />
-            <span>运行与进程</span>
+            <span className="ap-topic-tab-label" data-label="运行与进程">
+              运行与进程
+            </span>
           </button>
           <button
             type="button"
@@ -151,7 +157,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSelectView('overview')}
           >
             <IconOverview size={13} />
-            <span>应用总览</span>
+            <span className="ap-topic-tab-label" data-label="应用总览">
+              应用总览
+            </span>
           </button>
         </div>
       </nav>
@@ -182,6 +190,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           <IconRefresh size={13} />
         </button>
 
+        <button
+          type="button"
+          className="ap-btn"
+          onClick={onOpenAddModal}
+          title="添加本地应用或批量扫描文件夹"
+        >
+          <IconPlus size={12} />
+          <span>添加应用</span>
+        </button>
+
         {onToggleSettings && (
           <button
             type="button"
@@ -195,16 +213,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>设置</span>
           </button>
         )}
-
-        <button
-          type="button"
-          className="ap-btn ap-btn-primary"
-          onClick={onOpenAddModal}
-          title="添加本地应用或批量扫描文件夹"
-        >
-          <IconPlus size={12} />
-          <span>添加应用</span>
-        </button>
       </div>
 
       {showWindowControls && (

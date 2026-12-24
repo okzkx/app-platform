@@ -22,11 +22,11 @@ export function clampUiZoom(zoom: number): number {
 export function themeLabel(theme: ThemeId): string {
   switch (theme) {
     case 'light':
-      return '暖纸';
+      return '暖纸浅色';
     case 'dark':
-      return '深色';
+      return '深色模式';
     case 'warm_beige':
-      return '羊皮纸';
+      return '米黄羊皮纸';
   }
 }
 

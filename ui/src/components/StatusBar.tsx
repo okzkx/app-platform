@@ -29,7 +29,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       <div className="ap-status-group">
         <span>
           <span className="ap-dot" />
-          已聚合 <strong className="ap-mono">{totalApps}</strong>
+          监控 <strong className="ap-mono">{totalApps}</strong> 项
         </span>
         <span>
           <span className={`ap-dot ${runningApps > 0 ? 'is-ok' : ''}`} />
@@ -45,8 +45,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           </span>
         )}
       </div>
-      <div className="ap-status-group ap-mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
-        <span title={dataDir}>私有目录隔离</span>
+      <div className="ap-status-group ap-mono" style={{ fontSize: 11, color: 'var(--fg-secondary)' }}>
+        <span title={dataDir} style={{ color: 'var(--fg-muted)' }}>
+          私有目录隔离
+        </span>
         {onOpenAppearanceSettings ? (
           <button
             type="button"
@@ -55,13 +57,13 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             title="点击打开设置面板调整主题与原生缩放 (Ctrl+,)"
             aria-label="外观与缩放设置"
           >
-            <span>{themeLabel(theme)}</span>
+            <span>主题: {themeLabel(theme)}</span>
             <span>·</span>
             <span>缩放 {Math.round(uiZoom * 100)}%</span>
           </button>
         ) : (
           <span>
-            {themeLabel(theme)} · 缩放 {Math.round(uiZoom * 100)}%
+            主题: {themeLabel(theme)} · 缩放 {Math.round(uiZoom * 100)}%
           </span>
         )}
       </div>
