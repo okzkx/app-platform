@@ -31,6 +31,46 @@ function createMockHarness(initialZoom = 1.3) {
         pinned: false,
         addedAt: 1000,
       },
+      {
+        id: 'app_pm',
+        name: 'Projects Mgr',
+        originalName: 'Projects Mgr',
+        kind: 'tauri_mcp',
+        rootPath: 'F:\\okzkx\\projects-mgr',
+        entryPath: 'F:\\okzkx\\projects-mgr\\mcp_config.json',
+        candidateExes: [],
+        profiles: [],
+        mcp: {
+          configPath: 'F:\\okzkx\\projects-mgr\\mcp_config.json',
+          pluginRoot: 'F:\\okzkx\\projects-mgr',
+          serverName: 'projects-mgr',
+          command: 'projects-mgr-mcp.exe',
+          args: [],
+          standaloneExe: 'F:\\okzkx\\projects-mgr\\target\\release\\projects-mgr.exe',
+        },
+        peMeta: {},
+        group: '效率插件',
+        tags: [],
+        note: '',
+        pinned: false,
+        addedAt: 1200,
+      },
+      {
+        id: 'app_feishu',
+        name: 'feishu-claude-app',
+        originalName: 'feishu-claude-app',
+        kind: 'tauri_source',
+        rootPath: 'F:\\okzkx\\feishu-claude-app',
+        entryPath: 'F:\\okzkx\\feishu-claude-app\\src-tauri\\target\\release\\feishu-claude-app.exe',
+        candidateExes: [],
+        profiles: [],
+        peMeta: {},
+        group: '源码工程',
+        tags: [],
+        note: '',
+        pinned: false,
+        addedAt: 1300,
+      },
     ],
     groups: ['默认分组', '源码工程', '桌面工具', '效率插件'],
     workSets: [],
@@ -305,5 +345,51 @@ describe('App workbench shell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '平台设置' }));
     expect(screen.getByText('平台退出时的进程回收策略')).toBeInTheDocument();
+  });
+
+  it('mounts embedded MCP iframe on selecting tauri_mcp app and keeps it alive when switching away', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Projects Mgr')).toBeInTheDocument();
+    });
+
+    // 点击 MCP 应用触发懒启动并挂载右侧 iframe
+    fireEvent.click(screen.getByText('Projects Mgr'));
+    await waitFor(() => {
+      expect(transport.mcpEnsureStarted).toHaveBeenCalledWith('app_pm');
+      expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
+    });
+
+    // 切回普通源码应用时 iframe 仍保活留在 DOM 中（仅隐藏不卸载）
+    fireEvent.click(screen.getByText('bevy (ash_renderer)'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();
+    });
+    expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
+    expect(transport.mcpEnsureStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens MCP guide modal on tauri_source app and triggers redetect', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('feishu-claude-app')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('feishu-claude-app'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '查看 MCP 接入指南' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 MCP 接入指南' }));
+    expect(screen.getByText(/接入 SEP-1865 MCP 右侧直显/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /已改造？立即重新检测/ }));
+    await waitFor(() => {
+      expect(transport.redetectApp).toHaveBeenCalledWith('app_feishu');
+    });
   });
 });

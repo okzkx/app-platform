@@ -3,7 +3,9 @@ import { AddAppModal } from './components/AddAppModal';
 import { AppSidebar } from './components/AppSidebar';
 import { CommandCardView } from './components/CommandCardView';
 import { EditAppModal } from './components/EditAppModal';
+import { EmbeddedMcpHostView } from './components/EmbeddedMcpHostView';
 import { IconPlus } from './components/Icons';
+import { McpGuideModal } from './components/McpGuideModal';
 import { ProcessMonitorView } from './components/ProcessMonitorView';
 import { SettingsModal } from './components/SettingsModal';
 import { StatusBar } from './components/StatusBar';
@@ -57,6 +59,8 @@ export const App: React.FC<AppProps> = ({
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [embeddedAppIds, setEmbeddedAppIds] = useState<string[]>([]);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
   const [confirmKillActive, setConfirmKillActive] = useState(false);
@@ -105,6 +109,12 @@ export const App: React.FC<AppProps> = ({
     }
     return map;
   }, [runtime.apps]);
+
+  const embeddedAppIdSet = useMemo(() => new Set(embeddedAppIds), [embeddedAppIds]);
+
+  const refreshRuntimeSafe = useCallback(() => {
+    void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+  }, [transport]);
 
   // 同步文档主题与浏览器原生滚动条色板
   useEffect(() => {
@@ -368,6 +378,7 @@ export const App: React.FC<AppProps> = ({
             filter={prefs.sidebarFilter}
             sort={prefs.sidebarSort}
             runtimeByApp={runtimeByApp}
+            embeddedAppIds={embeddedAppIdSet}
             onResizeWidth={(w) => setPrefs((p) => ({ ...p, sidebarWidth: w }))}
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
@@ -393,6 +404,17 @@ export const App: React.FC<AppProps> = ({
         )}
 
         <main className="ap-main">
+          <EmbeddedMcpHostView
+            activeApp={activeApp}
+            visible={prefs.activeView === 'workbench' && activeApp?.kind === 'tauri_mcp'}
+            themeId={prefs.theme}
+            keepaliveLimit={prefs.mcpKeepaliveLimit}
+            transport={transport}
+            onNotify={showToast}
+            onEmbeddedIdsChange={setEmbeddedAppIds}
+            onRefreshRuntime={refreshRuntimeSafe}
+          />
+
           {prefs.activeView === 'workbench' && !activeApp && (
             <section className="ap-empty-hero">
               <h2>欢迎使用 app-platform 本地应用聚合工作台</h2>
@@ -426,7 +448,7 @@ export const App: React.FC<AppProps> = ({
             </section>
           )}
 
-          {prefs.activeView === 'workbench' && activeApp && (
+          {prefs.activeView === 'workbench' && activeApp && activeApp.kind !== 'tauri_mcp' && (
             <CommandCardView
               app={activeApp}
               transport={transport}
@@ -434,6 +456,7 @@ export const App: React.FC<AppProps> = ({
               onRedetect={() => void handleRedetect(activeApp.id)}
               onRegistryChanged={setRegistry}
               onNotify={showToast}
+              onOpenMcpGuide={() => setMcpGuideOpen(true)}
               extraRuntimeSlot={
                 runtimeByApp[activeApp.id] &&
                 runtimeByApp[activeApp.id].totalProcessCount > 0 ? (
@@ -553,7 +576,7 @@ export const App: React.FC<AppProps> = ({
       <StatusBar
         totalApps={registry.apps.length}
         runningApps={runtime.runningAppCount}
-        embeddedApps={runtime.embeddedAppCount}
+        embeddedApps={Math.max(runtime.embeddedAppCount, embeddedAppIds.length)}
         totalProcesses={runtime.totalProcessCount}
         totalMemoryBytes={runtime.totalMemoryBytes}
         uiZoom={prefs.uiZoom}
@@ -592,6 +615,14 @@ export const App: React.FC<AppProps> = ({
           dataDir={dataDir}
           onUpdatePrefs={updatePrefs}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {mcpGuideOpen && activeApp && (
+        <McpGuideModal
+          app={activeApp}
+          onRedetect={() => handleRedetect(activeApp.id)}
+          onClose={() => setMcpGuideOpen(false)}
         />
       )}
 
