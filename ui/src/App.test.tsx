@@ -128,6 +128,49 @@ function createMockHarness(initialZoom = 1.3) {
       return structuredClone(prefs);
     }),
     openInExplorer: vi.fn(async () => {}),
+    launchApp: vi.fn(async (appId: string) => ({
+      pid: 4321,
+      appId,
+      profileId: 'default',
+      profileName: '默认启动',
+      exePath: 'mock.exe',
+      startedAt: 1000,
+    })),
+    getAppLogs: vi.fn(async (appId: string) => ({
+      appId,
+      lines: [],
+      totalBuffered: 0,
+      latestSeq: 0,
+    })),
+    clearAppLogs: vi.fn(async () => {}),
+    saveLaunchProfile: vi.fn(async () => structuredClone(registry)),
+    deleteLaunchProfile: vi.fn(async () => structuredClone(registry)),
+    setActiveProfile: vi.fn(async () => structuredClone(registry)),
+    discoverAppTargets: vi.fn(async () => []),
+    checkAppFreshness: vi.fn(async () => ({
+      exeExists: true,
+      sourceIsNewer: false,
+      hint: '最新',
+    })),
+    startBuild: vi.fn(async (appId: string) => ({
+      appId,
+      state: 'running' as const,
+      commandDisplay: 'cargo build --release',
+      message: '构建中',
+    })),
+    cancelBuild: vi.fn(async (appId: string) => ({
+      appId,
+      state: 'cancelled' as const,
+      commandDisplay: 'cargo build --release',
+      message: '已取消',
+    })),
+    getBuildStatus: vi.fn(async (appId: string) => ({
+      appId,
+      state: 'idle' as const,
+      commandDisplay: '',
+      message: '',
+    })),
+    subscribeLogLines: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),
   };
 
