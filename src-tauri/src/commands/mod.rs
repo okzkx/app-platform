@@ -2,6 +2,7 @@
 
 use app_platform::detector::source_exe::SourceTargetInfo;
 use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
+use app_platform::mcp_host::{McpEmbeddedSessionDto, McpSessionSummaryDto};
 use app_platform::model::{
     AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
     LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot,
@@ -331,4 +332,69 @@ pub async fn process_graceful_close_batch(
         .await
         .map_err(|e| format!("批量温和关闭任务异常：{e}"))?
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mcp_ensure_started(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<McpEmbeddedSessionDto, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.mcp_ensure_started(&app_id))
+        .await
+        .map_err(|e| format!("启动 MCP 服务任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mcp_restart(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<McpEmbeddedSessionDto, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.mcp_restart(&app_id))
+        .await
+        .map_err(|e| format!("重启 MCP 服务任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mcp_stop(state: State<'_, AppState>, app_id: String) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.mcp_stop(&app_id))
+        .await
+        .map_err(|e| format!("停止 MCP 服务任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mcp_call_tool(
+    state: State<'_, AppState>,
+    app_id: String,
+    tool_name: String,
+    arguments: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.mcp_call_tool(&app_id, &tool_name, arguments))
+        .await
+        .map_err(|e| format!("MCP 工具调用任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mcp_read_resource(
+    state: State<'_, AppState>,
+    app_id: String,
+    uri: String,
+) -> Result<serde_json::Value, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.mcp_read_resource(&app_id, &uri))
+        .await
+        .map_err(|e| format!("MCP 资源读取任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn mcp_list_sessions(state: State<'_, AppState>) -> Vec<McpSessionSummaryDto> {
+    state.service.mcp_list_sessions()
 }

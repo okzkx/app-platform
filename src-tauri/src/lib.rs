@@ -39,6 +39,31 @@ pub fn run(opts: CliOptions) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { service })
+        .register_uri_scheme_protocol("mcp-embed", |ctx, request| {
+            let path = request.uri().path();
+            let app_id = path
+                .trim_start_matches('/')
+                .strip_prefix("app/")
+                .and_then(|rest| rest.split('/').next())
+                .unwrap_or("");
+            let state = ctx.app_handle().state::<AppState>();
+            match state.service.mcp_cached_html(app_id) {
+                Some(html) => {
+                    let sanitized = inject_mcp_iframe_isolation_shim(&html);
+                    tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .header("Cache-Control", "no-store")
+                        .body(sanitized.into_bytes())
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                }
+                None => tauri::http::Response::builder()
+                    .status(404)
+                    .header("Content-Type", "text/plain; charset=utf-8")
+                    .body(format!("MCP 内嵌会话未就绪：{app_id}").into_bytes())
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+            }
+        })
         .setup(move |app| {
             let log_handle = app.handle().clone();
             svc_for_setup.set_log_event_callback(Arc::new(move |ev| {
@@ -110,6 +135,12 @@ pub fn run(opts: CliOptions) {
             commands::process_kill_tree,
             commands::process_restart,
             commands::process_graceful_close_batch,
+            commands::mcp_ensure_started,
+            commands::mcp_restart,
+            commands::mcp_stop,
+            commands::mcp_call_tool,
+            commands::mcp_read_resource,
+            commands::mcp_list_sessions,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
@@ -179,4 +210,12 @@ fn persist_window_bounds(window: &tauri::WebviewWindow, svc: &AppPlatformService
         }
     }
     let _ = svc.save_preferences(prefs);
+}
+
+/// 规避 Windows WebView2（`wry`）将外层 `AddScriptToExecuteOnDocumentCreated` 无条件注入子 `<iframe>`
+/// 且以 `configurable: false` 冻结 `window.__TAURI_INTERNALS__` 的已知行为：
+/// 仅在 `mcp-embed` 内存响应流中将 `__TAURI_INTERNALS__` 隔离为未定义别名（零改动任何磁盘源码），
+/// 让 `agent-mgr` 等单入口双宿应用在子 `<iframe>` 中精准走 SEP-1865 MCP 宿主模式，同时彻底隔离外层 Tauri IPC。
+fn inject_mcp_iframe_isolation_shim(html: &str) -> String {
+    html.replace("__TAURI_INTERNALS__", "__AP_MCP_ISOLATED_TAURI_INTERNALS__")
 }

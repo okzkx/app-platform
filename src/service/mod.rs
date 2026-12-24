@@ -19,6 +19,7 @@ use crate::launcher::{
     AppLauncher, BuildJobSnapshot, BuildRunner, LaunchedInstance, LogEventCallback, LogSnapshot,
     kill_pid_tree,
 };
+use crate::mcp_host::{McpEmbeddedSessionDto, McpHostManager, McpSessionSummaryDto};
 use crate::model::{
     AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate,
     ExitProcessPolicy, FreshnessInfo, LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot,
@@ -65,6 +66,7 @@ pub struct AppPlatformService {
     launcher: AppLauncher,
     builder: BuildRunner,
     monitor: ProcessMonitor,
+    mcp_host: McpHostManager,
 }
 
 impl AppPlatformService {
@@ -77,6 +79,7 @@ impl AppPlatformService {
             launcher: AppLauncher::new(),
             builder: BuildRunner::new(),
             monitor,
+            mcp_host: McpHostManager::new(),
         })
     }
 
@@ -391,6 +394,8 @@ impl AppPlatformService {
 
     /// 平台退出回收：严格遵守用户偏好策略，默认只停监控与托管后台服务，绝不误杀用户外部保留应用。
     pub fn cleanup_on_platform_exit(&self) {
+        self.mcp_host.stop_all(&self.launcher, &self.monitor);
+
         let policy = self
             .store
             .load_preferences()
@@ -410,6 +415,81 @@ impl AppPlatformService {
         }
 
         self.stop_process_monitor();
+    }
+
+    // ===== SEP-1865 MCP 右侧内嵌宿主接口 =====
+
+    pub fn mcp_ensure_started(&self, app_id: &str) -> Result<McpEmbeddedSessionDto> {
+        let mut reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter_mut()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到 MCP 应用：{app_id}"))?;
+        let limit = self
+            .store
+            .load_preferences()
+            .map(|p| p.mcp_keepalive_limit)
+            .unwrap_or(5);
+        let dto = self.mcp_host.ensure_started(
+            app,
+            self.store.data_dir(),
+            &self.launcher,
+            &self.monitor,
+            limit,
+        )?;
+        app.last_opened_at = Some(chrono::Utc::now().timestamp());
+        let _ = self.store.save_registry(&reg);
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
+        Ok(dto)
+    }
+
+    pub fn mcp_restart(&self, app_id: &str) -> Result<McpEmbeddedSessionDto> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到 MCP 应用：{app_id}"))?;
+        let limit = self
+            .store
+            .load_preferences()
+            .map(|p| p.mcp_keepalive_limit)
+            .unwrap_or(5);
+        let dto = self.mcp_host.restart_session(
+            app,
+            self.store.data_dir(),
+            &self.launcher,
+            &self.monitor,
+            limit,
+        )?;
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
+        Ok(dto)
+    }
+
+    pub fn mcp_stop(&self, app_id: &str) -> Result<()> {
+        self.mcp_host.stop_session(app_id, &self.launcher, &self.monitor);
+        if let Ok(reg) = self.store.load_registry() {
+            let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
+        }
+        Ok(())
+    }
+
+    pub fn mcp_call_tool(
+        &self,
+        app_id: &str,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.mcp_host.call_tool(app_id, tool_name, arguments)
+    }
+
+    pub fn mcp_read_resource(&self, app_id: &str, uri: &str) -> Result<serde_json::Value> {
+        self.mcp_host.read_resource(app_id, uri)
+    }
+
+    pub fn mcp_list_sessions(&self) -> Vec<McpSessionSummaryDto> {
+        self.mcp_host.list_sessions()
     }
 
     pub fn bootstrap(&self) -> Result<BootstrapPayload> {
@@ -784,6 +864,10 @@ impl AppPlatformService {
 
     pub fn get_build_status(&self, app_id: &str) -> BuildJobSnapshot {
         self.builder.get_status(app_id)
+    }
+
+    pub fn mcp_cached_html(&self, app_id: &str) -> Option<String> {
+        self.mcp_host.cached_html(app_id)
     }
 
     /// 在 Windows 资源管理器中定位文件或打开目录（附带防黑窗标记）。

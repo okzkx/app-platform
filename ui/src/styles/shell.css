@@ -1200,6 +1200,105 @@
   border-bottom: none;
 }
 
+/* ===== 右侧 SEP-1865 MCP 内嵌画布与顶沿极简控制条 ===== */
+.ap-root .ap-embed-stage {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+.ap-root .ap-embed-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.ap-root .ap-embed-strip {
+  height: 32px;
+  flex: none;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ap-root .ap-embed-expand-pill {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  z-index: 30;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+}
+
+.ap-root .ap-embed-expand-pill:hover {
+  color: var(--fg-primary);
+  border-color: var(--accent);
+}
+
+.ap-root .ap-embed-canvas-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  background: var(--bg-canvas);
+}
+
+.ap-root .ap-embed-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+  background: var(--bg-canvas);
+}
+
+.ap-root .ap-embed-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--bg-canvas);
+}
+
+.ap-root .ap-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: var(--backdrop);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ap-root .ap-drawer-panel {
+  width: min(640px, 90vw);
+  height: 100%;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+}
+
 /* 130% 原生缩放与窄宽屏防挤压保护 */
 @media (max-width: 1120px) {
   .ap-root .ap-brand-text {
