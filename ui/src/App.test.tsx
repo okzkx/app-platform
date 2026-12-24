@@ -177,6 +177,35 @@ function createMockHarness(initialZoom = 1.3) {
     })),
     getRuntimeSnapshot: vi.fn(async () => structuredClone(EMPTY_RUNTIME_OVERVIEW)),
     refreshRuntimeNow: vi.fn(async () => structuredClone(EMPTY_RUNTIME_OVERVIEW)),
+    focusAppWindow: vi.fn(async (appId: string) => ({
+      ok: true,
+      appId,
+      affectedPids: [],
+      action: 'focus',
+      message: '已唤出',
+    })),
+    gracefulCloseApp: vi.fn(async (appId: string) => ({
+      ok: true,
+      appId,
+      affectedPids: [],
+      action: 'graceful_close',
+      message: '已温和关闭',
+    })),
+    killAppProcessTree: vi.fn(async (appId: string) => ({
+      ok: true,
+      appId,
+      affectedPids: [],
+      action: 'kill_tree',
+      message: '已强杀进程树',
+    })),
+    restartApp: vi.fn(async (appId: string) => ({
+      ok: true,
+      appId,
+      affectedPids: [],
+      action: 'restart',
+      message: '已重启',
+    })),
+    gracefulCloseBatch: vi.fn(async () => []),
     subscribeRuntimeSnapshot: vi.fn(() => () => {}),
     subscribeLogLines: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),
@@ -241,5 +270,20 @@ describe('App workbench shell', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /实时输出日志/ }));
     expect(screen.getByLabelText('过滤日志关键词')).toBeInTheDocument();
+  });
+
+  it('switches to ProcessMonitorView and opens SettingsModal for exit policy', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /运行与进程/ })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /运行与进程/ }));
+    expect(screen.getByText('运行与进程总控台')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '平台设置' }));
+    expect(screen.getByText('平台退出时的进程回收策略')).toBeInTheDocument();
   });
 });

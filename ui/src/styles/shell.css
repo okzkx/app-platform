@@ -1129,6 +1129,77 @@
   color: var(--accent);
 }
 
+/* ===== 运行与进程总控台 ===== */
+.ap-root .ap-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.ap-root .ap-kpi-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ap-root .ap-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ap-root .ap-kpi-val.is-ok {
+  color: var(--st-ok);
+}
+
+.ap-root .ap-kpi-val.is-accent {
+  color: var(--accent);
+}
+
+.ap-root .ap-kpi-label {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.ap-root .ap-proc-app-box {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.ap-root .ap-proc-app-head {
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-proc-tree-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-root .ap-proc-tree-row {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ap-root .ap-proc-tree-row:last-child {
+  border-bottom: none;
+}
+
 /* 130% 原生缩放与窄宽屏防挤压保护 */
 @media (max-width: 1120px) {
   .ap-root .ap-brand-text {
