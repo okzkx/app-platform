@@ -18,8 +18,9 @@ use crate::launcher::{
 };
 use crate::model::{
     AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
-    LaunchProfile, WorkSet,
+    LaunchProfile, RuntimeOverviewSnapshot, WorkSet,
 };
+use crate::process::{ProcessMonitor, RuntimeEventCallback};
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
     path_compare_key,
@@ -56,6 +57,7 @@ pub struct AppPlatformService {
     store: Arc<RegistryStore>,
     launcher: AppLauncher,
     builder: BuildRunner,
+    monitor: ProcessMonitor,
 }
 
 impl AppPlatformService {
@@ -65,6 +67,7 @@ impl AppPlatformService {
             store: Arc::new(store),
             launcher: AppLauncher::new(),
             builder: BuildRunner::new(),
+            monitor: ProcessMonitor::new(),
         })
     }
 
@@ -76,8 +79,43 @@ impl AppPlatformService {
         &self.launcher
     }
 
+    pub fn monitor(&self) -> &ProcessMonitor {
+        &self.monitor
+    }
+
     pub fn set_log_event_callback(&self, cb: LogEventCallback) {
         self.launcher.set_event_callback(cb);
+    }
+
+    pub fn set_runtime_event_callback(&self, cb: RuntimeEventCallback) {
+        self.monitor.set_event_callback(cb);
+    }
+
+    pub fn start_process_monitor(&self) {
+        let interval = self
+            .store
+            .load_preferences()
+            .map(|p| p.poll_interval_ms)
+            .unwrap_or(1500);
+        self.monitor
+            .start_background_loop(Arc::clone(&self.store), self.launcher.clone(), interval);
+    }
+
+    pub fn stop_process_monitor(&self) {
+        self.monitor.stop();
+    }
+
+    pub fn set_monitor_window_visible(&self, visible: bool) {
+        self.monitor.set_window_visible(visible);
+    }
+
+    pub fn get_runtime_snapshot(&self) -> RuntimeOverviewSnapshot {
+        self.monitor.latest_snapshot()
+    }
+
+    pub fn refresh_runtime_now(&self) -> Result<RuntimeOverviewSnapshot> {
+        let reg = self.store.load_registry()?;
+        Ok(self.monitor.poll_once(&reg.apps, &self.launcher, true))
     }
 
     pub fn bootstrap(&self) -> Result<BootstrapPayload> {

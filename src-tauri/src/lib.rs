@@ -45,6 +45,12 @@ pub fn run(opts: CliOptions) {
                 let _ = log_handle.emit("ap://log-line", &ev);
             }));
 
+            let rt_handle = app.handle().clone();
+            svc_for_setup.set_runtime_event_callback(Arc::new(move |snap| {
+                let _ = rt_handle.emit("ap://runtime-snapshot", &snap);
+            }));
+            svc_for_setup.start_process_monitor();
+
             if let Some(window) = app.get_webview_window("main") {
                 restore_window_bounds(&window, &svc_for_setup);
                 let _ = window.show();
@@ -52,14 +58,18 @@ pub fn run(opts: CliOptions) {
                 let svc_ev = svc_for_setup.clone();
                 let win_ev = window.clone();
                 window.on_window_event(move |event| {
-                    if matches!(
-                        event,
-                        WindowEvent::CloseRequested { .. }
-                            | WindowEvent::Destroyed
-                            | WindowEvent::Moved(_)
-                            | WindowEvent::Resized(_)
-                    ) {
-                        persist_window_bounds(&win_ev, &svc_ev);
+                    match event {
+                        WindowEvent::Focused(focused) => {
+                            svc_ev.set_monitor_window_visible(*focused);
+                        }
+                        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                            persist_window_bounds(&win_ev, &svc_ev);
+                            svc_ev.stop_process_monitor();
+                        }
+                        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                            persist_window_bounds(&win_ev, &svc_ev);
+                        }
+                        _ => {}
                     }
                 });
             }
@@ -93,6 +103,8 @@ pub fn run(opts: CliOptions) {
             commands::app_start_build,
             commands::app_cancel_build,
             commands::app_get_build_status,
+            commands::process_get_snapshot,
+            commands::process_refresh_now,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
