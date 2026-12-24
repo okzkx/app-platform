@@ -4,6 +4,7 @@ pub mod cli;
 pub mod detector;
 pub mod launcher;
 pub mod logging;
+pub mod mcp_host;
 pub mod model;
 pub mod process;
 pub mod service;
