@@ -2,7 +2,9 @@
 param(
   [string]$ExePath = '',
   [string]$OutPrefix = 'ap-verify',
-  [switch]$SeedSamples
+  [switch]$SeedSamples,
+  [string]$SingleView = '',
+  [string]$SelectedAppId = 'app_demo_bevy'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +30,7 @@ public static class ApWinVerify {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder sb, int maxCount);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
@@ -37,6 +40,9 @@ public static class ApWinVerify {
         EnumWindows((hWnd, _) => {
             uint wp; GetWindowThreadProcessId(hWnd, out wp);
             if (wp != pid || !IsWindowVisible(hWnd)) return true;
+            var cls = new System.Text.StringBuilder(64);
+            GetClassName(hWnd, cls, cls.Capacity);
+            if (cls.ToString() == "ConsoleWindowClass") return true;
             RECT r;
             if (GetWindowRect(hWnd, out r)) {
                 int w = r.Right - r.Left, h = r.Bottom - r.Top;
@@ -73,7 +79,7 @@ function Invoke-SinglePerspective(
     windowHeight = 840
     maximized = $Maximized
     activeView = $ActiveView
-    selectedAppId = 'app_demo_bevy'
+    selectedAppId = $SelectedAppId
     sidebarFilter = 'all'
     sidebarSort = 'default'
     exitProcessPolicy = 'keep_external_stop_managed'
@@ -245,6 +251,10 @@ function Invoke-SinglePerspective(
   }
 }
 
-Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
-Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench'
-Invoke-SinglePerspective -Tag 'dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
+if (-not [string]::IsNullOrWhiteSpace($SingleView)) {
+  Invoke-SinglePerspective -Tag $SingleView -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView $SingleView
+} else {
+  Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
+  Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench'
+  Invoke-SinglePerspective -Tag 'dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
+}

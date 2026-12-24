@@ -271,4 +271,19 @@ describe('App workbench shell', () => {
     fireEvent.click(screen.getByRole('tab', { name: /实时输出日志/ }));
     expect(screen.getByLabelText('过滤日志关键词')).toBeInTheDocument();
   });
+
+  it('switches to ProcessMonitorView and opens SettingsModal for exit policy', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /运行与进程/ })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /运行与进程/ }));
+    expect(screen.getByText('运行与进程总控台')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '平台设置' }));
+    expect(screen.getByText('平台退出时的进程回收策略')).toBeInTheDocument();
+  });
 });
