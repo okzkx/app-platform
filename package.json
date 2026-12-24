@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check:arch": "node scripts/check-arch.mjs",
+    "build:release": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "build:release:force": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Force",
+    "build:release:check": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -CheckOnly",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
