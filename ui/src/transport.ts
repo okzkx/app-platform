@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   DEFAULT_PREFERENCES,
+  EMPTY_RUNTIME_OVERVIEW,
   type AddAppResult,
   type AppEntry,
   type AppPreferences,
@@ -16,6 +17,7 @@ import {
   type LaunchedInstance,
   type LogLineEvent,
   type LogSnapshot,
+  type RuntimeOverviewSnapshot,
   type SourceTargetInfo,
 } from './types';
 
@@ -62,6 +64,9 @@ export interface AppPlatformTransport {
   startBuild(appId: string, overrideCfg?: BuildConfig | null): Promise<BuildJobSnapshot>;
   cancelBuild(appId: string): Promise<BuildJobSnapshot>;
   getBuildStatus(appId: string): Promise<BuildJobSnapshot>;
+  getRuntimeSnapshot(): Promise<RuntimeOverviewSnapshot>;
+  refreshRuntimeNow(): Promise<RuntimeOverviewSnapshot>;
+  subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void;
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
 }
@@ -187,6 +192,18 @@ class TauriAppTransport implements AppPlatformTransport {
 
   getBuildStatus(appId: string): Promise<BuildJobSnapshot> {
     return invoke<BuildJobSnapshot>('app_get_build_status', { appId });
+  }
+
+  getRuntimeSnapshot(): Promise<RuntimeOverviewSnapshot> {
+    return invoke<RuntimeOverviewSnapshot>('process_get_snapshot');
+  }
+
+  refreshRuntimeNow(): Promise<RuntimeOverviewSnapshot> {
+    return invoke<RuntimeOverviewSnapshot>('process_refresh_now');
+  }
+
+  subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void {
+    return this.subscribeEvent<RuntimeOverviewSnapshot>('ap://runtime-snapshot', handler);
   }
 
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void {
@@ -401,6 +418,18 @@ class MemoryPreviewTransport implements AppPlatformTransport {
 
   async getBuildStatus(appId: string): Promise<BuildJobSnapshot> {
     return { appId, state: 'idle', commandDisplay: '', message: '' };
+  }
+
+  async getRuntimeSnapshot(): Promise<RuntimeOverviewSnapshot> {
+    return structuredClone(EMPTY_RUNTIME_OVERVIEW);
+  }
+
+  async refreshRuntimeNow(): Promise<RuntimeOverviewSnapshot> {
+    return structuredClone(EMPTY_RUNTIME_OVERVIEW);
+  }
+
+  subscribeRuntimeSnapshot(): () => void {
+    return () => {};
   }
 
   subscribeLogLines(): () => void {

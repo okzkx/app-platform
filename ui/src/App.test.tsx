@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { HostBridge } from './host/types';
 import type { AppPlatformTransport } from './transport';
-import { DEFAULT_PREFERENCES, type AppPreferences, type AppRegistryData } from './types';
+import {
+  DEFAULT_PREFERENCES,
+  EMPTY_RUNTIME_OVERVIEW,
+  type AppPreferences,
+  type AppRegistryData,
+} from './types';
 
 function createMockHarness(initialZoom = 1.3) {
   let registry: AppRegistryData = {
@@ -170,6 +175,9 @@ function createMockHarness(initialZoom = 1.3) {
       commandDisplay: '',
       message: '',
     })),
+    getRuntimeSnapshot: vi.fn(async () => structuredClone(EMPTY_RUNTIME_OVERVIEW)),
+    refreshRuntimeNow: vi.fn(async () => structuredClone(EMPTY_RUNTIME_OVERVIEW)),
+    subscribeRuntimeSnapshot: vi.fn(() => () => {}),
     subscribeLogLines: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),
   };
