@@ -110,6 +110,12 @@ pub fn run(opts: CliOptions) {
             commands::process_kill_tree,
             commands::process_restart,
             commands::process_graceful_close_batch,
+            commands::mcp_ensure_started,
+            commands::mcp_restart,
+            commands::mcp_stop,
+            commands::mcp_call_tool,
+            commands::mcp_read_resource,
+            commands::mcp_list_sessions,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
