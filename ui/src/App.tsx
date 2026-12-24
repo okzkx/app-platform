@@ -7,6 +7,7 @@ import { EmbeddedMcpHostView } from './components/EmbeddedMcpHostView';
 import { IconPlus } from './components/Icons';
 import { McpGuideModal } from './components/McpGuideModal';
 import { OverviewView } from './components/OverviewView';
+import { PaletteModal } from './components/PaletteModal';
 import { ProcessMonitorView } from './components/ProcessMonitorView';
 import { SettingsModal } from './components/SettingsModal';
 import { StatusBar } from './components/StatusBar';
@@ -61,6 +62,7 @@ export const App: React.FC<AppProps> = ({
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [workSetModalState, setWorkSetModalState] = useState<{ open: boolean; editing: import('./types').WorkSet | null }>({
     open: false,
@@ -207,6 +209,11 @@ export const App: React.FC<AppProps> = ({
       if (key.toLowerCase() === 'b') {
         e.preventDefault();
         updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed });
+        return;
+      }
+      if (key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
       }
     };
 
@@ -407,6 +414,7 @@ export const App: React.FC<AppProps> = ({
           void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
         }}
         onOpenAddModal={() => setAddModalOpen(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onMinimizeWindow={() => void hostBridge.minimizeWindow()}
         onToggleMaximizeWindow={() =>
@@ -696,6 +704,77 @@ export const App: React.FC<AppProps> = ({
           onSave={handleSaveWorkSet}
           onDelete={handleDeleteWorkSet}
           onClose={() => setWorkSetModalState({ open: false, editing: null })}
+        />
+      )}
+
+      {paletteOpen && (
+        <PaletteModal
+          apps={registry.apps}
+          workSets={registry.workSets}
+          runtimeByApp={runtimeByApp}
+          embeddedAppIds={embeddedAppIdSet}
+          onClose={() => setPaletteOpen(false)}
+          onExecute={(item) => {
+            if (item.kind === 'app' && item.app) {
+              const app = item.app;
+              const rt = runtimeByApp[app.id];
+              const isRunning = Boolean(rt && rt.instanceCount > 0);
+              updatePrefs({ selectedAppId: app.id, activeView: 'workbench' });
+              if (app.kind === 'tauri_mcp') {
+                return;
+              }
+              if (isRunning) {
+                void handleFocusApp(app.id);
+              } else {
+                void transport
+                  .launchApp(app.id, null)
+                  .then((inst) => {
+                    showToast(`已启动「${app.name}」(PID ${inst.pid})`, 'ok');
+                    refreshRuntimeSafe();
+                  })
+                  .catch((e) =>
+                    showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                  );
+              }
+              return;
+            }
+            if (item.kind === 'workset' && item.workSet) {
+              void handleLaunchWorkSet(item.workSet.id);
+              return;
+            }
+            switch (item.commandId) {
+              case 'view:workbench':
+                updatePrefs({ activeView: 'workbench' });
+                break;
+              case 'view:processes':
+                updatePrefs({ activeView: 'processes' });
+                break;
+              case 'view:overview':
+                updatePrefs({ activeView: 'overview' });
+                break;
+              case 'theme:light':
+                updatePrefs({ theme: 'light' });
+                break;
+              case 'theme:dark':
+                updatePrefs({ theme: 'dark' });
+                break;
+              case 'theme:warm_beige':
+                updatePrefs({ theme: 'warm_beige' });
+                break;
+              case 'action:add':
+                setAddModalOpen(true);
+                break;
+              case 'action:settings':
+                setSettingsOpen(true);
+                break;
+              case 'action:refresh':
+                void loadBootstrap();
+                refreshRuntimeSafe();
+                break;
+              default:
+                break;
+            }
+          }}
         />
       )}
 
