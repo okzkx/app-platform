@@ -10,11 +10,13 @@ import { OverviewView } from './components/OverviewView';
 import { PaletteModal } from './components/PaletteModal';
 import { ProcessMonitorView } from './components/ProcessMonitorView';
 import { SettingsModal } from './components/SettingsModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
 import { WorkSetModal } from './components/WorkSetModal';
 import { defaultHostBridge } from './host/tauriHostBridge';
 import type { HostBridge } from './host/types';
+import { navEntryEquals, type NavEntry } from './shortcuts';
 import { defaultTransport, type AppPlatformTransport } from './transport';
 import {
   DEFAULT_PREFERENCES,
@@ -63,7 +65,13 @@ export const App: React.FC<AppProps> = ({
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [navHistory, setNavHistory] = useState<{ stack: NavEntry[]; cursor: number }>({
+    stack: [],
+    cursor: -1,
+  });
+  const navSkipRecordRef = useRef(false);
   const [workSetModalState, setWorkSetModalState] = useState<{ open: boolean; editing: import('./types').WorkSet | null }>({
     open: false,
     editing: null,
@@ -184,9 +192,77 @@ export const App: React.FC<AppProps> = ({
     [transport],
   );
 
-  // 原生缩放与基础工作台快捷键（Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+滚轮 / Ctrl+B）
+  // 记录最近访问的应用与视图导航历史栈（供 Alt+← / Alt+→ 与顶栏按钮往返）
+  useEffect(() => {
+    if (!prefsLoaded) return;
+    const entry: NavEntry = {
+      view: prefs.activeView,
+      appId: prefs.selectedAppId ?? null,
+    };
+    if (navSkipRecordRef.current) {
+      navSkipRecordRef.current = false;
+      return;
+    }
+    setNavHistory((prev) => {
+      if (prev.cursor >= 0 && navEntryEquals(prev.stack[prev.cursor], entry)) {
+        return prev;
+      }
+      const nextStack = [...prev.stack.slice(0, prev.cursor + 1), entry].slice(-40);
+      return { stack: nextStack, cursor: nextStack.length - 1 };
+    });
+  }, [prefsLoaded, prefs.activeView, prefs.selectedAppId]);
+
+  const canGoBack = navHistory.cursor > 0;
+  const canGoForward = navHistory.cursor >= 0 && navHistory.cursor < navHistory.stack.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.cursor <= 0) return prev;
+      const nextCursor = prev.cursor - 1;
+      const target = prev.stack[nextCursor];
+      if (target) {
+        navSkipRecordRef.current = true;
+        updatePrefs({ activeView: target.view, selectedAppId: target.appId });
+      }
+      return { ...prev, cursor: nextCursor };
+    });
+  }, [updatePrefs]);
+
+  const handleGoForward = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.cursor < 0 || prev.cursor >= prev.stack.length - 1) return prev;
+      const nextCursor = prev.cursor + 1;
+      const target = prev.stack[nextCursor];
+      if (target) {
+        navSkipRecordRef.current = true;
+        updatePrefs({ activeView: target.view, selectedAppId: target.appId });
+      }
+      return { ...prev, cursor: nextCursor };
+    });
+  }, [updatePrefs]);
+
+  // 统一快捷键分发（唯一真源定义见 ui/src/shortcuts.ts）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+      }
+      // Alt+← / Alt+→ 历史前进与后退
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleGoBack();
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleGoForward();
+          return;
+        }
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key;
       if (hostBridge.canZoomUi && !addModalOpen) {
@@ -206,6 +282,21 @@ export const App: React.FC<AppProps> = ({
           return;
         }
       }
+      if (key === '1') {
+        e.preventDefault();
+        updatePrefs({ activeView: 'workbench' });
+        return;
+      }
+      if (key === '2') {
+        e.preventDefault();
+        updatePrefs({ activeView: 'processes' });
+        return;
+      }
+      if (key === '3') {
+        e.preventDefault();
+        updatePrefs({ activeView: 'overview' });
+        return;
+      }
       if (key.toLowerCase() === 'b') {
         e.preventDefault();
         updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed });
@@ -214,6 +305,11 @@ export const App: React.FC<AppProps> = ({
       if (key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+        return;
+      }
+      if (key === '/') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
       }
     };
 
@@ -231,7 +327,16 @@ export const App: React.FC<AppProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [hostBridge.canZoomUi, addModalOpen, prefs.uiZoom, prefs.sidebarCollapsed, updatePrefs]);
+  }, [
+    hostBridge.canZoomUi,
+    addModalOpen,
+    shortcutsOpen,
+    prefs.uiZoom,
+    prefs.sidebarCollapsed,
+    updatePrefs,
+    handleGoBack,
+    handleGoForward,
+  ]);
 
   const activeApp = useMemo(() => {
     if (registry.apps.length === 0) return null;
@@ -405,6 +510,10 @@ export const App: React.FC<AppProps> = ({
         showWindowControls={hostBridge.canControlWindow}
         windowMaximized={windowMaximized}
         canZoomUi={hostBridge.canZoomUi}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
         onToggleSidebar={() => updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
         onSelectView={(v: MainView) => updatePrefs({ activeView: v })}
         onChangeTheme={(theme: ThemeId) => updatePrefs({ theme })}
@@ -767,6 +876,9 @@ export const App: React.FC<AppProps> = ({
               case 'action:settings':
                 setSettingsOpen(true);
                 break;
+              case 'action:shortcuts':
+                setShortcutsOpen(true);
+                break;
               case 'action:refresh':
                 void loadBootstrap();
                 refreshRuntimeSafe();
@@ -777,6 +889,8 @@ export const App: React.FC<AppProps> = ({
           }}
         />
       )}
+
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
 
       {toast && (
         <div
