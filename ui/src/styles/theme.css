@@ -1,4 +1,4 @@
-/* app-platform 容器化三主题变量体系（严格收口在 .ap-root 内，全部语义底色使用 color-mix() 动态派生） */
+/* app-platform 容器化三主题变量体系（1:1 协同 projects-mgr 暖纸/深色/羊皮纸色板与六级表面层次，防 SEP-1865 注入漂白） */
 
 html,
 body,
@@ -8,13 +8,13 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background: #f8f4d8;
+  background: var(--color-background-primary, #f8f4d8);
 }
 
 html[data-theme='dark'],
 html[data-theme='dark'] body,
 html[data-theme='dark'] #root {
-  background: #121418;
+  background: var(--color-background-primary, #121418);
 }
 
 html[data-theme='warm_beige'],
@@ -27,12 +27,14 @@ html[data-theme='warm_beige'] #root {
 .ap-root[data-theme='light'] {
   --bg-canvas: var(--color-background-primary, #f8f4d8);
   --bg-surface: var(--color-background-secondary, #fcfcf3);
-  --bg-rail: var(--color-background-secondary, #f4efd2);
   --bg-elevated: var(--color-background-tertiary, #efe9ca);
-  --bg-topbar: #f2eccd;
-  --bg-statusbar: #efe9ca;
-  --bg-card: #fcfcf3;
-  --bg-input: #fcfcf3;
+  /* 顶栏与侧栏由 canvas/elevated 派生，独立运行精确还原 #f2eccd / #f4efd2，且外部注入 --color-background-secondary 时不被漂白 */
+  --bg-topbar: color-mix(in srgb, var(--bg-elevated) 62%, var(--bg-canvas));
+  --bg-rail: color-mix(in srgb, var(--bg-elevated) 44%, var(--bg-canvas));
+  --bg-rail-panel: color-mix(in srgb, var(--bg-rail) 86%, var(--bg-elevated));
+  --bg-statusbar: var(--bg-elevated);
+  --bg-card: var(--bg-surface);
+  --bg-input: var(--bg-surface);
   --bg-hover: color-mix(in srgb, var(--fg-primary) 5.5%, transparent);
   --bg-selected: color-mix(in srgb, var(--accent) 13%, transparent);
 
@@ -55,7 +57,7 @@ html[data-theme='warm_beige'] #root {
   --st-info: #0c6b9a;
   --st-info-bg: color-mix(in srgb, var(--st-info) 12%, transparent);
   --st-danger: var(--color-text-danger, #c23030);
-  --st-danger-bg: color-mix(in srgb, var(--st-danger) 12%, transparent);
+  --st-danger-bg: color-mix(in srgb, var(--st-danger) 13%, transparent);
   --st-muted: #65635a;
   --st-muted-bg: color-mix(in srgb, var(--st-muted) 12%, transparent);
 
@@ -79,12 +81,13 @@ html[data-theme='warm_beige'] #root {
 .ap-root[data-theme='dark'] {
   --bg-canvas: var(--color-background-primary, #121418);
   --bg-surface: var(--color-background-secondary, #181b21);
-  --bg-rail: #16191f;
   --bg-elevated: var(--color-background-tertiary, #20242d);
-  --bg-topbar: #16191f;
-  --bg-statusbar: #15181e;
-  --bg-card: #1d2129;
-  --bg-input: #14171d;
+  --bg-topbar: color-mix(in srgb, var(--bg-surface) 72%, var(--bg-canvas));
+  --bg-rail: color-mix(in srgb, var(--bg-surface) 72%, var(--bg-canvas));
+  --bg-rail-panel: color-mix(in srgb, var(--bg-rail) 86%, var(--bg-elevated));
+  --bg-statusbar: color-mix(in srgb, var(--bg-surface) 54%, var(--bg-canvas));
+  --bg-card: color-mix(in srgb, var(--bg-elevated) 62%, var(--bg-surface));
+  --bg-input: color-mix(in srgb, var(--bg-canvas) 66%, var(--bg-surface));
   --bg-hover: color-mix(in srgb, var(--fg-primary) 6%, transparent);
   --bg-selected: color-mix(in srgb, var(--accent) 16%, transparent);
 
@@ -125,6 +128,7 @@ html[data-theme='warm_beige'] #root {
   --bg-canvas: #fbf8ee;
   --bg-surface: #fffdf7;
   --bg-rail: #f5efe0;
+  --bg-rail-panel: color-mix(in srgb, var(--bg-rail) 86%, var(--bg-elevated));
   --bg-elevated: #efe6ce;
   --bg-topbar: #f2ead6;
   --bg-statusbar: #efe6ce;

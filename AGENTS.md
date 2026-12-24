@@ -8,7 +8,7 @@
 2. **前端跨端调用统一收口**：除 `ui/src/transport.ts` 与 `ui/src/host/tauriHostBridge.ts` 外，禁止任何组件直接导入 `@tauri-apps/*`。
 3. **私有状态零侵入**：应用清册、图标缓存、运行日志与偏好统一落盘至 `%LOCALAPPDATA%\app-platform\`（支持 `--state-dir` 隔离），严禁向被聚合的源码目录或软件安装目录写入任何私有文件。
 4. **安全操作红线**：移除应用只移出清册绝不删除磁盘原软件；进程终止严格校验 PID 归属受管应用进程树；所有 Windows 子进程后台调用附带 `CREATE_NO_WINDOW`。
-5. **暖纸浮卡与无边框规范**：默认暖纸浅色主题（`#f8f4d8` / `#fcfcf3` / `#ddd6b8` / `#1b568e`）+ 深色/羊皮纸副主题；离线拉丁可变字体 + 防截断中文回退栈；`decorations: false` + `shadow: true` 无边框自定义集成标题栏；`80%–150%` 原生 `WebviewWindow::set_zoom`。
+5. **暖纸浮卡与无边框规范**：严格对齐 `projects-mgr` 标杆三主题（默认暖纸浅色：画布 `#f8f4d8` / 顶栏 `#f2eccd` / 侧栏 `color-mix(86% #f4efd2, #efe9ca)` / 浮卡与二级控制条 `#fcfcf3` / 抬升与底栏 `#efe9ca` / 边 `#ddd6b8` / 深墨蓝 `#1b568e`，兼配深色模式与米黄羊皮纸）；顶栏零实心重蓝大块、左侧监控栏坚持透明扁平贴纸行仅选中项轻浮高亮；离线拉丁可变字体 + 防截断中文回退栈；`decorations: false` + `shadow: true` 无边框自定义集成标题栏；`80%–150%` 原生 `WebviewWindow::set_zoom`。
 
 ## 权威验证命令
 
