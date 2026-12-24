@@ -1,6 +1,6 @@
 import type { AppPlatformTransport } from '../transport';
 import type { ThemeId } from '../types';
-import { buildMcpHostContext } from './hostContext';
+import { buildMcpHostContext, type McpHostContextOptions } from './hostContext';
 
 export interface JsonRpcRequestLike {
   jsonrpc?: string;
@@ -25,6 +25,7 @@ export async function handleEmbeddedMcpMessage(
   msg: JsonRpcRequestLike,
   themeId: ThemeId,
   transport: AppPlatformTransport,
+  hostContextOptions?: McpHostContextOptions,
 ): Promise<JsonRpcResponseLike | null> {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return null;
@@ -60,7 +61,7 @@ export async function handleEmbeddedMcpMessage(
               serverTools: {},
               serverResources: {},
             },
-            hostContext: buildMcpHostContext(themeId),
+            hostContext: buildMcpHostContext(themeId, hostContextOptions),
           },
         };
       }
@@ -149,10 +150,13 @@ export async function handleEmbeddedMcpMessage(
 }
 
 /** 构造发往全部保活 `<iframe>` 的主题实时切换通知帧。 */
-export function buildHostContextChangedNotification(themeId: ThemeId) {
+export function buildHostContextChangedNotification(
+  themeId: ThemeId,
+  hostContextOptions?: McpHostContextOptions,
+) {
   return {
     jsonrpc: '2.0' as const,
     method: 'ui/notifications/host-context-changed',
-    params: buildMcpHostContext(themeId),
+    params: buildMcpHostContext(themeId, hostContextOptions),
   };
 }

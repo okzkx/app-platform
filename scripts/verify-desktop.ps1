@@ -186,6 +186,32 @@ function Invoke-SinglePerspective(
         addedAt = 1766500020
       }
     }
+    if (Test-Path -LiteralPath 'F:\Pook\dsh_dashboard\mcp_config.json') {
+      $apps += [ordered]@{
+        id = 'app_demo_dsh'
+        name = 'dsh-dashboard'
+        originalName = 'dsh-dashboard'
+        kind = 'tauri_mcp'
+        rootPath = 'F:\Pook\dsh_dashboard'
+        entryPath = 'F:\Pook\dsh_dashboard'
+        candidateExes = @()
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = 'F:\Pook\dsh_dashboard\mcp_config.json'
+          serverName = 'dsh-dashboard'
+          pluginRoot = 'F:\Pook\dsh_dashboard'
+          pluginId = 'dsh-dashboard'
+          command = './target/release/dsh-dashboard-cli.exe'
+          args = @('--mcp', '--plugin-root=${PLUGIN_ROOT}', '--data-dir=${PLUGIN_DATA}')
+        }
+        peMeta = @{}
+        group = '效率插件'
+        tags = @('MCP', 'Tauri')
+        note = '大世界仪表盘右侧直显样板'
+        pinned = $false
+        addedAt = 1766500025
+      }
+    }
     if (Test-Path -LiteralPath 'F:\okzkx\agent-mgr\mcp_config.json') {
       $apps += [ordered]@{
         id = 'app_demo_am'
@@ -252,7 +278,7 @@ function Invoke-SinglePerspective(
     )
   }
 
-  $mcpWatchNames = @('projects-mgr-mcp', 'agent-mgr-mcp')
+  $mcpWatchNames = @('projects-mgr-mcp', 'agent-mgr-mcp', 'dsh-dashboard-cli')
   $beforeMcpPids = @{}
   foreach ($n in $mcpWatchNames) {
     $beforeMcpPids[$n] = @(Get-Process -Name $n -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)

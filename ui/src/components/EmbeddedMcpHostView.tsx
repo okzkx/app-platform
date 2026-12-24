@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { hasNativeWarmPaperMultiSurface } from '../mcp/hostContext';
 import {
   buildHostContextChangedNotification,
   handleEmbeddedMcpMessage,
@@ -48,6 +49,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
   const [drawerBuffered, setDrawerBuffered] = useState(0);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
+  const preserveSecondaryByAppRef = useRef<Map<string, boolean>>(new Map());
   const themeRef = useRef<ThemeId>(themeId);
   themeRef.current = themeId;
 
@@ -85,6 +87,10 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
         const dto = forceRestart
           ? await transport.mcpRestart(app.id)
           : await transport.mcpEnsureStarted(app.id);
+        preserveSecondaryByAppRef.current.set(
+          app.id,
+          hasNativeWarmPaperMultiSurface(dto.html),
+        );
         setFrames((prev) => ({
           ...prev,
           [app.id]: {
@@ -144,6 +150,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
       for (const id of excess) {
         delete next[id];
         iframeRefs.current.delete(id);
+        preserveSecondaryByAppRef.current.delete(id);
       }
       return next;
     });
@@ -151,8 +158,10 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
 
   // 平台主题切换时，向全部保活的 iframe 实时推送 SEP-1865 host-context-changed 通知
   useEffect(() => {
-    const notif = buildHostContextChangedNotification(themeId);
-    for (const iframe of iframeRefs.current.values()) {
+    for (const [appId, iframe] of iframeRefs.current.entries()) {
+      const notif = buildHostContextChangedNotification(themeId, {
+        preserveNativeSecondary: Boolean(preserveSecondaryByAppRef.current.get(appId)),
+      });
       try {
         iframe.contentWindow?.postMessage(notif, '*');
       } catch {
@@ -180,7 +189,10 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
 
       const replyWin = targetWin;
       const appId = matchedAppId;
-      void handleEmbeddedMcpMessage(appId, data, themeRef.current, transport).then((resp) => {
+      const preserveNativeSecondary = Boolean(preserveSecondaryByAppRef.current.get(appId));
+      void handleEmbeddedMcpMessage(appId, data, themeRef.current, transport, {
+        preserveNativeSecondary,
+      }).then((resp) => {
         if (!resp) return;
         try {
           replyWin.postMessage(resp, '*');
@@ -223,6 +235,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
       // 忽略已停错误
     }
     iframeRefs.current.delete(appId);
+    preserveSecondaryByAppRef.current.delete(appId);
     setFrames((prev) => {
       const next = { ...prev };
       delete next[appId];
