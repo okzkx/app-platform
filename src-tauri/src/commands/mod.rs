@@ -1,6 +1,11 @@
 //! Tauri v2 薄命令转发层：全部业务逻辑委托给 `app_platform::service::AppPlatformService`。
 
-use app_platform::model::{AppEntry, AppPreferences, AppRegistryData, DetectedAppCandidate};
+use app_platform::detector::source_exe::SourceTargetInfo;
+use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
+use app_platform::model::{
+    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
+    LaunchProfile,
+};
 use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload};
 use tauri::State;
 
@@ -130,4 +135,121 @@ pub fn app_open_in_explorer(state: State<'_, AppState>, path: String) -> Result<
         .service
         .open_in_explorer(&path)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_launch(
+    state: State<'_, AppState>,
+    app_id: String,
+    profile_id: Option<String>,
+) -> Result<LaunchedInstance, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.launch_app(&app_id, profile_id.as_deref()))
+        .await
+        .map_err(|e| format!("启动任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_get_logs(
+    state: State<'_, AppState>,
+    app_id: String,
+    since_seq: Option<u64>,
+    limit: Option<usize>,
+) -> LogSnapshot {
+    state.service.get_app_logs(&app_id, since_seq, limit)
+}
+
+#[tauri::command]
+pub fn app_clear_logs(state: State<'_, AppState>, app_id: String) {
+    state.service.clear_app_logs(&app_id);
+}
+
+#[tauri::command]
+pub fn app_save_launch_profile(
+    state: State<'_, AppState>,
+    app_id: String,
+    profile: LaunchProfile,
+    set_active: bool,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .save_launch_profile(&app_id, profile, set_active)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_delete_launch_profile(
+    state: State<'_, AppState>,
+    app_id: String,
+    profile_id: String,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .delete_launch_profile(&app_id, &profile_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_set_active_profile(
+    state: State<'_, AppState>,
+    app_id: String,
+    profile_id: String,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .set_active_profile(&app_id, &profile_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_discover_targets(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<Vec<SourceTargetInfo>, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.discover_app_targets(&app_id))
+        .await
+        .map_err(|e| format!("扫描目标异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_check_freshness(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<FreshnessInfo, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.check_app_freshness(&app_id))
+        .await
+        .map_err(|e| format!("检查源码新鲜度异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_start_build(
+    state: State<'_, AppState>,
+    app_id: String,
+    override_cfg: Option<BuildConfig>,
+) -> Result<BuildJobSnapshot, String> {
+    state
+        .service
+        .start_build(&app_id, override_cfg)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_cancel_build(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<BuildJobSnapshot, String> {
+    state
+        .service
+        .cancel_build(&app_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_get_build_status(state: State<'_, AppState>, app_id: String) -> BuildJobSnapshot {
+    state.service.get_build_status(&app_id)
 }
