@@ -7,6 +7,7 @@ pub struct CliOptions {
     pub state_dir: Option<PathBuf>,
     pub show_version: bool,
     pub self_check: bool,
+    pub open_settings: bool,
 }
 
 impl CliOptions {
@@ -23,6 +24,8 @@ impl CliOptions {
                 opts.show_version = true;
             } else if s == "--self-check" {
                 opts.self_check = true;
+            } else if s == "--open-settings" {
+                opts.open_settings = true;
             } else if let Some(val) = s.strip_prefix("--state-dir=") {
                 if !val.trim().is_empty() {
                     opts.state_dir = Some(PathBuf::from(val.trim()));
@@ -88,8 +91,15 @@ mod tests {
         assert!(opts.self_check);
         assert!(!opts.show_version);
 
-        let opts2 = CliOptions::parse_from(["app-platform.exe", "--state-dir=D:\\data", "-V"]);
+        let opts2 = CliOptions::parse_from([
+            "app-platform.exe",
+            "--state-dir=D:\\data",
+            "--open-settings",
+            "-V",
+        ]);
         assert_eq!(opts2.state_dir, Some(PathBuf::from(r"D:\data")));
         assert!(opts2.show_version);
+        assert!(opts2.open_settings);
+        assert!(!opts.open_settings);
     }
 }
