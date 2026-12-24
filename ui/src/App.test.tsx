@@ -217,4 +217,21 @@ describe('App workbench shell', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭窗口' }));
     expect(closeWindow).toHaveBeenCalledTimes(1);
   });
+
+  it('launches from CommandCardView and switches to realtime logs tab', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /一键启动/ }));
+    await waitFor(() => {
+      expect(transport.launchApp).toHaveBeenCalledWith('app_bevy', null);
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /实时输出日志/ }));
+    expect(screen.getByLabelText('过滤日志关键词')).toBeInTheDocument();
+  });
 });

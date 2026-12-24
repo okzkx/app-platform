@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddAppModal } from './components/AddAppModal';
 import { AppSidebar } from './components/AppSidebar';
-import { IconFolder, IconPlus, IconRefresh } from './components/Icons';
+import { CommandCardView } from './components/CommandCardView';
+import { EditAppModal } from './components/EditAppModal';
+import { IconPlus } from './components/Icons';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
 import { defaultHostBridge } from './host/tauriHostBridge';
@@ -47,6 +49,7 @@ export const App: React.FC<AppProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -88,17 +91,40 @@ export const App: React.FC<AppProps> = ({
     void hostBridge.setUiZoom(clampUiZoom(prefs.uiZoom));
   }, [prefsLoaded, prefs.uiZoom, hostBridge]);
 
-  // 订阅无边框窗口最大化状态与关闭请求（内部含 disposed 守卫防卸载竞态）
+  // 订阅无边框窗口最大化状态、关闭请求与拖放导入（内部含 disposed 守卫防卸载竞态）
   useEffect(() => {
     const unsubMax = hostBridge.subscribeWindowMaximized((maximized) => {
       setWindowMaximized(maximized);
     });
     const unsubClose = hostBridge.subscribeWindowCloseRequested(() => true);
+    const unsubDrop = hostBridge.subscribeFileDrop?.((paths) => {
+      void transport
+        .addAppsBatch(paths, null)
+        .then((res) => {
+          setRegistry(res.registry);
+          const first = res.added[0] ?? res.updated[0];
+          if (first) {
+            setPrefs((prev) => {
+              const next = { ...prev, selectedAppId: first.id, activeView: 'workbench' as const };
+              void transport.savePreferences(next).catch(() => {});
+              return next;
+            });
+          }
+          showToast(
+            `拖入导入完成：新增 ${res.added.length}、更新 ${res.updated.length}`,
+            res.errors.length > 0 ? 'info' : 'ok',
+          );
+        })
+        .catch((e) => {
+          showToast(`拖入导入失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+        });
+    });
     return () => {
       unsubMax();
       unsubClose();
+      unsubDrop?.();
     };
-  }, [hostBridge]);
+  }, [hostBridge, transport, showToast]);
 
   const updatePrefs = useCallback(
     (patch: Partial<AppPreferences>) => {
@@ -304,85 +330,14 @@ export const App: React.FC<AppProps> = ({
           )}
 
           {prefs.activeView === 'workbench' && activeApp && (
-            <div className="ap-scroll-col" style={{ flex: 1, padding: '20px 24px', gap: 14 }}>
-              <section className="ap-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div className="ap-app-icon" style={{ width: 42, height: 42, fontSize: 16 }}>
-                    {activeApp.peMeta.iconDataUrl ? (
-                      <img src={activeApp.peMeta.iconDataUrl} alt="" style={{ width: 32, height: 32 }} />
-                    ) : (
-                      <span>{(activeApp.name[0] || 'A').toUpperCase()}</span>
-                    )}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <h2 style={{ margin: 0, fontSize: 17 }}>{activeApp.name}</h2>
-                      <span className="ap-badge is-accent">{appKindLabel(activeApp.kind)}</span>
-                      <span className="ap-badge">{activeApp.group}</span>
-                      {activeApp.peMeta.fileVersion && (
-                        <span className="ap-badge ap-mono">v{activeApp.peMeta.fileVersion}</span>
-                      )}
-                    </div>
-                    <div
-                      className="ap-mono"
-                      style={{ fontSize: 11.5, color: 'var(--fg-muted)', marginTop: 4, wordBreak: 'break-all' }}
-                    >
-                      {activeApp.entryPath}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="ap-btn"
-                      onClick={() => void transport.openInExplorer(activeApp.rootPath)}
-                    >
-                      <IconFolder size={13} />
-                      <span>打开目录</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ap-btn"
-                      onClick={() => void handleRedetect(activeApp.id)}
-                    >
-                      <IconRefresh size={13} />
-                      <span>重新探测</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                    gap: 10,
-                    paddingTop: 10,
-                    borderTop: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>聚合根目录</div>
-                    <div className="ap-mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>
-                      {activeApp.rootPath}
-                    </div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>候选可执行文件</div>
-                    <div className="ap-mono" style={{ fontSize: 12 }}>
-                      {activeApp.candidateExes.length} 个
-                    </div>
-                  </div>
-                  {activeApp.peMeta.productName && (
-                    <div>
-                      <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>PE 产品信息</div>
-                      <div style={{ fontSize: 12 }}>
-                        {activeApp.peMeta.productName}
-                        {activeApp.peMeta.companyName ? ` · ${activeApp.peMeta.companyName}` : ''}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </div>
+            <CommandCardView
+              app={activeApp}
+              transport={transport}
+              onEditApp={() => setEditingApp(activeApp)}
+              onRedetect={() => void handleRedetect(activeApp.id)}
+              onRegistryChanged={setRegistry}
+              onNotify={showToast}
+            />
           )}
 
           {prefs.activeView !== 'workbench' && (
@@ -423,6 +378,21 @@ export const App: React.FC<AppProps> = ({
           onClose={() => setAddModalOpen(false)}
           onAddedSingle={handleAddSingle}
           onAddedBatch={handleAddBatch}
+        />
+      )}
+
+      {editingApp && (
+        <EditAppModal
+          app={editingApp}
+          groups={registry.groups}
+          hostBridge={hostBridge}
+          onClose={() => setEditingApp(null)}
+          onSaveApp={async (updated) => {
+            const next = await transport.updateApp(updated);
+            setRegistry(next);
+            showToast(`已保存「${updated.name}」配置`, 'ok');
+          }}
+          onRemoveApp={handleRemoveApp}
         />
       )}
 
