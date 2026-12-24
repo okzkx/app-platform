@@ -6,6 +6,8 @@ import {
   type AddAppResult,
   type AppEntry,
   type AppPreferences,
+  type AppReadmeAssetDto,
+  type AppReadmeDto,
   type AppRegistryData,
   type BatchAddResult,
   type BootstrapPayload,
@@ -50,6 +52,9 @@ export interface AppPlatformTransport {
   updateApp(entry: AppEntry): Promise<AppRegistryData>;
   removeApp(appId: string): Promise<AppRegistryData>;
   togglePin(appId: string): Promise<AppRegistryData>;
+  addGroup(groupName: string): Promise<AppRegistryData>;
+  getAppReadme(appId: string): Promise<AppReadmeDto>;
+  readAppReadmeAsset(appId: string, relativeSrc: string): Promise<AppReadmeAssetDto>;
   redetectApp(appId: string): Promise<AddAppResult>;
   getPreferences(): Promise<AppPreferences>;
   savePreferences(prefs: AppPreferences): Promise<AppPreferences>;
@@ -138,6 +143,18 @@ class TauriAppTransport implements AppPlatformTransport {
 
   togglePin(appId: string): Promise<AppRegistryData> {
     return invoke<AppRegistryData>('app_toggle_pin', { appId });
+  }
+
+  addGroup(groupName: string): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('app_add_group', { groupName });
+  }
+
+  getAppReadme(appId: string): Promise<AppReadmeDto> {
+    return invoke<AppReadmeDto>('app_get_readme', { appId });
+  }
+
+  readAppReadmeAsset(appId: string, relativeSrc: string): Promise<AppReadmeAssetDto> {
+    return invoke<AppReadmeAssetDto>('app_read_readme_asset', { appId, relativeSrc });
   }
 
   redetectApp(appId: string): Promise<AddAppResult> {
@@ -422,6 +439,30 @@ class MemoryPreviewTransport implements AppPlatformTransport {
     const found = this.registry.apps.find((a) => a.id === appId);
     if (found) found.pinned = !found.pinned;
     return structuredClone(this.registry);
+  }
+
+  async addGroup(groupName: string): Promise<AppRegistryData> {
+    const clean = groupName.trim();
+    if (clean && !this.registry.groups.includes(clean)) {
+      this.registry.groups.push(clean);
+    }
+    return structuredClone(this.registry);
+  }
+
+  async getAppReadme(): Promise<AppReadmeDto> {
+    return {
+      found: false,
+      fileName: null,
+      filePath: null,
+      content: '',
+      truncated: false,
+      modifiedAt: null,
+      isPlainText: false,
+    };
+  }
+
+  async readAppReadmeAsset(): Promise<AppReadmeAssetDto> {
+    return { found: false, mime: '', dataUrl: '' };
   }
 
   async redetectApp(appId: string): Promise<AddAppResult> {

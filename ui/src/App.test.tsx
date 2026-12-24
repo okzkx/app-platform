@@ -162,6 +162,27 @@ function createMockHarness(initialZoom = 1.3) {
       };
       return structuredClone(registry);
     }),
+    addGroup: vi.fn(async (groupName: string) => {
+      const clean = groupName.trim();
+      if (clean && !registry.groups.includes(clean)) {
+        registry = { ...registry, groups: [...registry.groups, clean] };
+      }
+      return structuredClone(registry);
+    }),
+    getAppReadme: vi.fn(async (appId: string) => ({
+      found: true,
+      fileName: 'README.md',
+      filePath: `F:\\okzkx\\${appId}\\README.md`,
+      content: `# ${appId}\n\n这是从 README.md 渲染的应用介绍内容。`,
+      truncated: false,
+      modifiedAt: 1766500000,
+      isPlainText: false,
+    })),
+    readAppReadmeAsset: vi.fn(async () => ({
+      found: false,
+      mime: '',
+      dataUrl: '',
+    })),
     redetectApp: vi.fn(async () => ({
       app: registry.apps[0],
       updatedExisting: true,

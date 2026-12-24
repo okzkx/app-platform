@@ -98,7 +98,7 @@ export const PLATFORM_SHORTCUTS: readonly ShortcutDef[] = [
 ] as const;
 
 export interface NavEntry {
-  view: 'workbench' | 'processes' | 'overview';
+  view: 'workbench' | 'manage' | 'processes' | 'overview';
   appId: string | null;
 }
 
