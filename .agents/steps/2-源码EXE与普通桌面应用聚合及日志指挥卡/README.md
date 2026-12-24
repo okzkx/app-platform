@@ -4,15 +4,15 @@ kind: step
 id: 2
 title: 源码EXE与普通桌面应用聚合及日志指挥卡
 milestone: M2
-status: planned
-status_label: 已立案待开工
+status: in_progress
+status_label: 施工中
 summary: 做深带源码 EXE（以 F:\okzkx\bevy 的 ash_renderer.exe 为标杆）与普通无源码软件（以 C:\Program Files\Everything 为标杆）的识别、多启动方案配置、一键拉起、源码新鲜度提示以及右侧应用指挥卡与实时 stdout/stderr 日志流
 updated_at: "2026-12-24"
 ---
 
 # 步骤 2：源码 EXE 与普通桌面应用聚合及日志指挥卡
 
-> 状态：**⬜ 待开工（2026-12-24 已立案）** ｜ 对应[执行路线图](../学习目标实现步骤.md)
+> 状态：**🚧 施工中（2026-12-24 已启动）** ｜ 对应[执行路线图](../学习目标实现步骤.md)
 
 把用户需求中的两类本地可执行应用——**带源码的 EXE 应用**（如 `F:\okzkx\bevy` → `target\release\ash_renderer.exe`）与**普通不带源码的桌面软件**——从「能识别」推进到「配得顺手、一点即开、打完能看实时输出日志」，把右侧工作区的「应用指挥卡」彻底打磨成形。
 
