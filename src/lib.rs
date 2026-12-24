@@ -1,4 +1,6 @@
-//! `app-platform` 纯 Rust 核心业务库（严禁引入任何 `tauri::*` 依赖）。
+//! `app-platform` 纯 Rust 核心业务库（零桌面外壳耦合）。
 
 pub mod cli;
 pub mod logging;
+pub mod model;
+pub mod storage;
