@@ -21,9 +21,9 @@ use crate::launcher::{
 };
 use crate::mcp_host::{McpEmbeddedSessionDto, McpHostManager, McpSessionSummaryDto};
 use crate::model::{
-    AppEntry, AppKind, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate,
-    ExitProcessPolicy, FreshnessInfo, LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot,
-    WorkSet,
+    AppEntry, AppKind, AppPreferences, AppReadmeAssetDto, AppReadmeDto, AppRegistryData,
+    BuildConfig, DetectedAppCandidate, ExitProcessPolicy, FreshnessInfo, LaunchProfile,
+    ProcessActionResult, RuntimeOverviewSnapshot, WorkSet,
 };
 use crate::process::{
     ProcessMonitor, RuntimeEventCallback, enumerate_main_windows_for_pids,
@@ -31,7 +31,7 @@ use crate::process::{
 };
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
-    path_compare_key,
+    path_compare_key, read_app_readme, read_app_readme_asset,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -672,6 +672,38 @@ impl AppPlatformService {
         self.store.load_registry()
     }
 
+    pub fn add_group(&self, group_name: &str) -> Result<AppRegistryData> {
+        self.store.add_group(group_name)
+    }
+
+    /// 只读读取指定应用根目录（及 MCP 插件根目录兜底）的 README 文档。
+    pub fn get_app_readme(&self, app_id: &str) -> Result<AppReadmeDto> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .into_iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        let fallback = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+        Ok(read_app_readme(Path::new(&app.root_path), fallback))
+    }
+
+    /// 只读加载应用 README 引用的本地相对图片并转为 `data:` URL（强越界校验）。
+    pub fn read_app_readme_asset(
+        &self,
+        app_id: &str,
+        relative_src: &str,
+    ) -> Result<AppReadmeAssetDto> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .into_iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        let fallback = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+        read_app_readme_asset(Path::new(&app.root_path), fallback, relative_src)
+    }
+
     /// 重新探测已有应用（支持源码 Tauri 接入 MCP 后一键热切换为 `TauriMcp` 并刷新候选 EXE）。
     pub fn redetect_app(&self, app_id: &str) -> Result<AddAppResult> {
         let reg = self.store.load_registry()?;
@@ -1156,5 +1188,52 @@ mod tests {
         let saved = svc.save_preferences(next).unwrap();
         assert_eq!(saved.poll_interval_ms, 3000);
         assert_eq!(svc.monitor().poll_interval_ms(), 3000);
+    }
+
+    #[test]
+    fn service_reads_app_readme_assets_and_adds_group() {
+        let state_tmp = TempDir::new().unwrap();
+        let app_tmp = TempDir::new().unwrap();
+        let app_dir = app_tmp.path().join("demo_readme_app");
+        std::fs::create_dir_all(app_dir.join("assets")).unwrap();
+        std::fs::write(app_dir.join("DemoApp.exe"), b"MZ").unwrap();
+        std::fs::write(
+            app_dir.join("README.md"),
+            "# DemoApp\n\n![Shot](./assets/shot.png)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app_dir.join("assets/shot.png"),
+            [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+        )
+        .unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let added = svc
+            .add_app_from_path(&app_dir.to_string_lossy(), None, None)
+            .unwrap();
+        let readme = svc.get_app_readme(&added.app.id).unwrap();
+        assert!(readme.found);
+        assert_eq!(readme.file_name.as_deref(), Some("README.md"));
+        assert!(readme.content.contains("# DemoApp"));
+
+        let asset = svc
+            .read_app_readme_asset(&added.app.id, "./assets/shot.png")
+            .unwrap();
+        assert!(asset.found);
+        assert!(asset.data_url.starts_with("data:image/png;base64,"));
+
+        assert!(
+            svc.read_app_readme_asset(&added.app.id, "../../outside.png")
+                .is_err()
+        );
+
+        let reg = svc.add_group("AI 工具").unwrap();
+        assert!(reg.groups.contains(&"AI 工具".to_string()));
     }
 }

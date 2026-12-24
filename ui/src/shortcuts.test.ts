@@ -71,7 +71,7 @@ describe('paletteSearch fuzzy ranking', () => {
       new Set(['app_pm']),
     );
     expect(items[0]?.id).toBe('app:app_pm');
-    expect(items[0]?.actionHint).toContain('秒切右侧画布');
+    expect(items[0]?.actionHint).toContain('查看介绍');
 
     const darkCmds = buildPaletteItems('深色', sampleApps, [], {}, new Set());
     expect(darkCmds.some((i) => i.commandId === 'theme:dark')).toBe(true);

@@ -4,14 +4,14 @@ kind: segment
 id: "5.5"
 step: 5
 title: 应用介绍README渲染按需直显与左侧应用管理入口
-status: planned
-status_label: 待开工
+status: completed
+status_label: 收官
 summary: 把点击任意应用的默认行为统一改为展示由 README 渲染的应用介绍页，并为 MCP 右侧直显提供独立显式按钮（点击列表项不再自动拉起）；同时在左侧栏最顶部固定「应用管理」总入口，支持不选择任何应用直接进入全局应用管理视图
 ---
 
 # 5.5 应用介绍 README 渲染、按需直显与左侧应用管理入口
 
-> 状态：**⬜ 待开工（2026-12-24 已立案）** ｜ 上级：[步骤 5：全局总览、工作集快捷启动与发布终验](../README.md)
+> 状态：**✅ 收官（2026-12-24 已完成验收）** ｜ 上级：[步骤 5：全局总览、工作集快捷启动与发布终验](../README.md)
 
 ## 计划
 
@@ -32,16 +32,21 @@ summary: 把点击任意应用的默认行为统一改为展示由 README 渲染
 
 ## 结果
 
-尚未开工（2026-12-24 已立案）。
+已完成应用介绍 README 渲染、MCP 按需右侧直显专门按钮以及左侧顶部固定「应用管理」入口与管理中心的全部改造与真机验收：
+
+1. **纯 Rust README 与本地相对图片安全读取 + `MainView::Manage` 契约（`5.5.1`）**：新增 `src/storage/readme.rs` 与门面接口 `app_get_readme` / `app_read_readme_asset` / `app_add_group`，按优先级只读发现应用目录（含 MCP 插件根兜底）的 README 并做 512 KiB UTF-8 字符边界安全截断，同目录图片经 `validate_path_within_dir` 强防穿越后转 `data:` URL 输出；扩展向后兼容的 `MainView::Manage`。
+2. **安全暖纸 GFM Markdown 渲染与按需「右侧直显」闭环（`5.5.2`）**：落地 `ui/src/markdown.ts` 与 `MarkdownViewer.tsx`（剥离 HTML 注释、转义原始 HTML 防 XSS、代码块一键复制、加载本地预览图、远程徽章降级不裂图）；改造 `CommandCardView.tsx` 覆盖全部 4 类应用并默认显示「应用介绍」页签（无 README 时优雅降级为 PE 与备注简介）；点击 MCP 列表项不再自动拉起后台服务，改为头部专门主按钮「右侧直显」按需点开，并在 `EmbeddedMcpHostView.tsx` 控制条左侧新增「← 应用介绍」返回键（后台继续保活），停止服务后自动返回介绍页根治留白。
+3. **左侧最顶部固定「应用管理」入口、无选中自由态与应用管理中心（`5.5.3`）**：移除强制默认选中首个应用的逻辑，允许 `selectedAppId = null`；在 `AppSidebar.tsx` 最顶部固定「应用管理」扁平贴纸入口，点它即取消下方全部应用高亮并切入新建的 `AppManagerView.tsx`（支持筛选、新建分组、行内下拉改分组、多选批量改分组与二次确认安全移除、全部重检与直达单应用介绍/右侧直显），同步联动顶栏面包屑与 `Ctrl+K`。
+4. **全仓门禁、Release 构建与 6 组真机审图终验（`5.5.4`）**：`npm run check:arch`、`npm run typecheck`、Vitest 5 套件 18/18、`cargo clippy --workspace --all-targets -- -D warnings` 0 警告、`cargo test --workspace` 50/50（38 单元 + 12 集成）全绿；`npm run build:release` 产出 `target/release/app-platform.exe`（11.42 MB）；实跑 6 组多视角真机截屏（暖纸 100%/130% 应用管理无选中态、`agy-art-studio` 暖纸/深色 README 含本地预览图与专门「右侧直显」按钮且确认 0/4 内嵌零自动拉起、`bevy` README、`Everything` 无 README 降级）全部目视通过，6/6 次 `WM_CLOSE` 3 秒内 `ExitCode=0` 零泄漏子进程。
 
 ## 任务与记录
 
 | 编号 | 打算做什么 | 结果 | 记录 |
 |---|---|---|---|
-| 5.5.1 | 新增纯 Rust `README` 与本地相对图片安全读取模块、扩展 `MainView::Manage` 及 Tauri/前端传输契约与 Rust 单测 | 尚未开工 | 待施工 |
-| 5.5.2 | 实现安全暖纸 GFM Markdown 渲染、全类型应用默认 README 介绍页及按需触发的「右侧直显」专门按钮与返回闭环 | 尚未开工 | 待施工 |
-| 5.5.3 | 在左侧栏最上方固定「应用管理」入口、支持无选中应用自由态并落地右侧「应用管理中心」视图 | 尚未开工 | 待施工 |
-| 5.5.4 | 补齐前后端自动化测试、跑通全仓门禁与增量 Release 构建，完成多视角真机截屏审图与 `WM_CLOSE` 零残留终验 | 尚未开工 | 待施工 |
+| 5.5.1 | 新增纯 Rust `README` 与本地相对图片安全读取模块、扩展 `MainView::Manage` 及 Tauri/前端传输契约与 Rust 单测 | 已完成 | `1edebe8`：新增 `src/storage/readme.rs`、`MainView::Manage`、`app_add_group` 与前后端传输契约，Rust 50/50 与 `clippy` 0 警告全绿 |
+| 5.5.2 | 实现安全暖纸 GFM Markdown 渲染、全类型应用默认 README 介绍页及按需触发的「右侧直显」专门按钮与返回闭环 | 已完成 | `12cd178`：接入 `marked` 落地安全 Markdown 渲染、全类型默认 README 介绍页、按需「右侧直显」主按钮与「← 应用介绍」保活返回，Vitest 17/17 全绿 |
+| 5.5.3 | 在左侧栏最上方固定「应用管理」入口、支持无选中应用自由态并落地右侧「应用管理中心」视图 | 已完成 | `92521ae`：左侧顶部固定「应用管理」入口、移除强选首项、新建 `AppManagerView` 管理中心并联动面包屑与 `Ctrl+K`，Vitest 18/18 全绿 |
+| 5.5.4 | 补齐前后端自动化测试、跑通全仓门禁与增量 Release 构建，完成多视角真机截屏审图与 `WM_CLOSE` 零残留终验 | 已完成 | `ab09afc`：加固单测与扩展 `verify-desktop.ps1`，全仓 50 Rust + 18 前端全绿、11.42 MB Release 打包与 6 组真机审图及 `WM_CLOSE` 全通 |
 
 ## 详细材料
 

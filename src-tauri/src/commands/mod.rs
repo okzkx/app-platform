@@ -4,8 +4,9 @@ use app_platform::detector::source_exe::SourceTargetInfo;
 use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
 use app_platform::mcp_host::{McpEmbeddedSessionDto, McpSessionSummaryDto};
 use app_platform::model::{
-    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
-    LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot, WorkSet,
+    AppEntry, AppPreferences, AppReadmeAssetDto, AppReadmeDto, AppRegistryData, BuildConfig,
+    DetectedAppCandidate, FreshnessInfo, LaunchProfile, ProcessActionResult,
+    RuntimeOverviewSnapshot, WorkSet,
 };
 use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload, WorkSetLaunchResult};
 use tauri::State;
@@ -100,6 +101,42 @@ pub fn app_toggle_pin(
     app_id: String,
 ) -> Result<AppRegistryData, String> {
     state.service.toggle_pin(&app_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_add_group(
+    state: State<'_, AppState>,
+    group_name: String,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .add_group(&group_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_get_readme(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<AppReadmeDto, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.get_app_readme(&app_id))
+        .await
+        .map_err(|e| format!("读取应用 README 异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_read_readme_asset(
+    state: State<'_, AppState>,
+    app_id: String,
+    relative_src: String,
+) -> Result<AppReadmeAssetDto, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.read_app_readme_asset(&app_id, &relative_src))
+        .await
+        .map_err(|e| format!("读取 README 本地图片异常：{e}"))?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

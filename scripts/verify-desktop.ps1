@@ -75,6 +75,7 @@ function Invoke-SinglePerspective(
   $stateDir = Join-Path $env:TEMP "$OutPrefix-state-$Tag-$(Get-Random)"
   New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 
+  $selApp = if ([string]::IsNullOrWhiteSpace($SelectedAppId)) { $null } else { $SelectedAppId }
   $prefs = [ordered]@{
     theme = $Theme
     uiZoom = $Zoom
@@ -84,7 +85,7 @@ function Invoke-SinglePerspective(
     windowHeight = 840
     maximized = $Maximized
     activeView = $ActiveView
-    selectedAppId = $SelectedAppId
+    selectedAppId = $selApp
     sidebarFilter = 'all'
     sidebarSort = 'default'
     exitProcessPolicy = 'keep_external_stop_managed'
@@ -157,6 +158,32 @@ function Invoke-SinglePerspective(
         note = '普通无源码安装目录样板'
         pinned = $false
         addedAt = 1766500010
+      }
+    }
+    if (Test-Path -LiteralPath 'F:\okzkx\agy-art-studio\mcp_config.json') {
+      $apps += [ordered]@{
+        id = 'app_demo_art'
+        name = 'agy-art-studio'
+        originalName = 'agy-art-studio'
+        kind = 'tauri_mcp'
+        rootPath = 'F:\okzkx\agy-art-studio'
+        entryPath = 'F:\okzkx\agy-art-studio'
+        candidateExes = @()
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = 'F:\okzkx\agy-art-studio\mcp_config.json'
+          serverName = 'agy-art-studio'
+          pluginRoot = 'F:\okzkx\agy-art-studio'
+          pluginId = 'agy-art-studio'
+          command = 'node'
+          args = @('${PLUGIN_ROOT}/server/index.mjs', '--data_dir=${PLUGIN_DATA}')
+        }
+        peMeta = @{}
+        group = '效率插件'
+        tags = @('MCP', 'Art')
+        note = '全链路多工坊美术验收台（含 README 与预览图）'
+        pinned = $false
+        addedAt = 1766500018
       }
     }
     if (Test-Path -LiteralPath 'F:\okzkx\projects-mgr\mcp_config.json') {

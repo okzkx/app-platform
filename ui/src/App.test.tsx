@@ -11,7 +11,11 @@ import {
   type AppRegistryData,
 } from './types';
 
-function createMockHarness(initialZoom = 1.3) {
+function createMockHarness(
+  initialZoom = 1.3,
+  initialSelectedAppId: string | null = 'app_bevy',
+  initialView: AppPreferences['activeView'] = 'workbench',
+) {
   let registry: AppRegistryData = {
     schemaVersion: 1,
     apps: [
@@ -78,7 +82,8 @@ function createMockHarness(initialZoom = 1.3) {
   let prefs: AppPreferences = {
     ...DEFAULT_PREFERENCES,
     uiZoom: initialZoom,
-    selectedAppId: 'app_bevy',
+    selectedAppId: initialSelectedAppId,
+    activeView: initialView,
   };
 
   const setUiZoom = vi.fn(async (z: number) => z);
@@ -150,7 +155,13 @@ function createMockHarness(initialZoom = 1.3) {
       errors: [],
       registry: structuredClone(registry),
     })),
-    updateApp: vi.fn(async () => structuredClone(registry)),
+    updateApp: vi.fn(async (updated) => {
+      registry = {
+        ...registry,
+        apps: registry.apps.map((a) => (a.id === updated.id ? structuredClone(updated) : a)),
+      };
+      return structuredClone(registry);
+    }),
     removeApp: vi.fn(async (id: string) => {
       registry = { ...registry, apps: registry.apps.filter((a) => a.id !== id) };
       return structuredClone(registry);
@@ -162,6 +173,27 @@ function createMockHarness(initialZoom = 1.3) {
       };
       return structuredClone(registry);
     }),
+    addGroup: vi.fn(async (groupName: string) => {
+      const clean = groupName.trim();
+      if (clean && !registry.groups.includes(clean)) {
+        registry = { ...registry, groups: [...registry.groups, clean] };
+      }
+      return structuredClone(registry);
+    }),
+    getAppReadme: vi.fn(async (appId: string) => ({
+      found: true,
+      fileName: 'README.md',
+      filePath: `F:\\okzkx\\${appId}\\README.md`,
+      content: `# ${appId}\n\n这是从 README.md 渲染的应用介绍内容。`,
+      truncated: false,
+      modifiedAt: 1766500000,
+      isPlainText: false,
+    })),
+    readAppReadmeAsset: vi.fn(async () => ({
+      found: false,
+      mime: '',
+      dataUrl: '',
+    })),
     redetectApp: vi.fn(async () => ({
       app: registry.apps[0],
       updatedExisting: true,
@@ -299,10 +331,10 @@ describe('App workbench shell', () => {
 
     await waitFor(() => {
       expect(screen.getByText('缩放 130%')).toBeInTheDocument();
+      // 确认未在 prefsLoaded 前用默认 1.0 调用 setUiZoom 造成闪烁
+      expect(setUiZoom).toHaveBeenCalledWith(1.3);
     });
 
-    // 确认未在 prefsLoaded 前用默认 1.0 调用 setUiZoom 造成闪烁
-    expect(setUiZoom).toHaveBeenCalledWith(1.3);
     expect(setUiZoom).not.toHaveBeenCalledWith(1.0);
 
     // 确认顶栏已减负且遵循 projects-mgr 暖纸轻卡原则：无主题/缩放堆积，无实心深蓝添加按钮
@@ -425,7 +457,7 @@ describe('App workbench shell', () => {
     expect(screen.getByRole('tab', { name: '外观与缩放' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('mounts embedded MCP iframe on selecting tauri_mcp app and keeps it alive when switching away', async () => {
+  it('shows README intro on selecting tauri_mcp app without auto-launching MCP, and mounts iframe only via explicit button', async () => {
     const { transport, hostBridge } = createMockHarness(1.0);
     render(<App transport={transport} hostBridge={hostBridge} />);
 
@@ -433,14 +465,31 @@ describe('App workbench shell', () => {
       expect(screen.getByText('Projects Mgr')).toBeInTheDocument();
     });
 
-    // 点击 MCP 应用触发懒启动并挂载右侧 iframe
+    // 点击 MCP 应用列表项时只展示 README 应用介绍，绝不自动拉起 MCP 服务
     fireEvent.click(screen.getByText('Projects Mgr'));
+    await waitFor(() => {
+      expect(transport.getAppReadme).toHaveBeenCalledWith('app_pm');
+      expect(screen.getByText(/这是从 README.md 渲染的应用介绍内容/)).toBeInTheDocument();
+    });
+    expect(transport.mcpEnsureStarted).not.toHaveBeenCalled();
+    expect(screen.queryByTitle('Projects Mgr (SEP-1865 MCP App)')).not.toBeInTheDocument();
+
+    // 只有点击专门的「右侧直显」按钮时才启动 MCP 服务并挂载右侧画布
+    fireEvent.click(screen.getByRole('button', { name: '右侧直显' }));
     await waitFor(() => {
       expect(transport.mcpEnsureStarted).toHaveBeenCalledWith('app_pm');
       expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
     });
 
-    // 切回普通源码应用时 iframe 仍保活留在 DOM 中（仅隐藏不卸载）
+    // 点顶沿「应用介绍」返回按钮可切回介绍页，同时 iframe 仍在 DOM 保活不卸载
+    fireEvent.click(screen.getByRole('button', { name: '应用介绍' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '进入右侧直显' })).toBeInTheDocument();
+    });
+    expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
+    expect(transport.mcpEnsureStarted).toHaveBeenCalledTimes(1);
+
+    // 切回普通源码应用时 iframe 仍保活留在 DOM 中，不触发重复启动
     fireEvent.click(screen.getByText('bevy (ash_renderer)'));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();
@@ -500,5 +549,52 @@ describe('App workbench shell', () => {
     // Ctrl+/ 打开快捷键速查弹窗
     fireEvent.keyDown(window, { key: '/', ctrlKey: true });
     expect(screen.getByRole('dialog', { name: '快捷键速查表' })).toBeInTheDocument();
+  });
+
+  it('supports unselected-app state via fixed top App Management entry without auto-selecting first app', async () => {
+    // 模拟未选择任何应用启动（selectedAppId: null）
+    const { transport, hostBridge } = createMockHarness(1.0, null, 'manage');
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    // 确认左侧最上方「应用管理」激活，右侧展示应用管理中心，未强行选中第一个应用或启动 MCP
+    await waitFor(() => {
+      expect(screen.getByLabelText('应用管理中心')).toBeInTheDocument();
+    });
+    const manageEntry = screen.getByRole('button', { name: /应用管理/ });
+    expect(manageEntry).toHaveAttribute('aria-current', 'page');
+    expect(transport.mcpEnsureStarted).not.toHaveBeenCalled();
+
+    // 在应用管理中心新建自定义分组并修改应用分组
+    fireEvent.click(screen.getByRole('button', { name: /新建分组/ }));
+    fireEvent.change(screen.getByLabelText('新分组名称'), { target: { value: 'AI 工具' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认添加分组' }));
+    await waitFor(() => {
+      expect(transport.addGroup).toHaveBeenCalledWith('AI 工具');
+    });
+
+    fireEvent.change(screen.getByLabelText('修改 Projects Mgr 分组'), {
+      target: { value: 'AI 工具' },
+    });
+    await waitFor(() => {
+      expect(transport.updateApp).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'app_pm', group: 'AI 工具' }),
+      );
+    });
+
+    // 从应用管理直达某应用 README 介绍页，再点左侧最上方「应用管理」取消选中任何应用
+    fireEvent.click(screen.getAllByRole('button', { name: '介绍' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '应用介绍' })).toBeInTheDocument();
+    });
+    expect(manageEntry).not.toHaveAttribute('aria-current', 'page');
+
+    fireEvent.click(manageEntry);
+    await waitFor(() => {
+      expect(screen.getByLabelText('应用管理中心')).toBeInTheDocument();
+    });
+    expect(manageEntry).toHaveAttribute('aria-current', 'page');
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedAppId: null, activeView: 'manage' }),
+    );
   });
 });
