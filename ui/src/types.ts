@@ -280,6 +280,25 @@ export interface ProcessActionResult {
   message: string;
 }
 
+export interface McpEmbeddedSessionDto {
+  appId: string;
+  serverName: string;
+  pid: number;
+  alive: boolean;
+  uiResourceUri?: string | null;
+  html: string;
+  lastError?: string | null;
+}
+
+export interface McpSessionSummaryDto {
+  appId: string;
+  serverName: string;
+  pid: number;
+  alive: boolean;
+  uiResourceUri?: string | null;
+  lastError?: string | null;
+}
+
 export const EMPTY_RUNTIME_OVERVIEW: RuntimeOverviewSnapshot = {
   collectedAt: 0,
   runningAppCount: 0,
