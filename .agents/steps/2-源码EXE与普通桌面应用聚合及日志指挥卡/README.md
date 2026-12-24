@@ -4,15 +4,15 @@ kind: step
 id: 2
 title: 源码EXE与普通桌面应用聚合及日志指挥卡
 milestone: M2
-status: in_progress
-status_label: 施工中
+status: completed
+status_label: 全段收官
 summary: 做深带源码 EXE（以 F:\okzkx\bevy 的 ash_renderer.exe 为标杆）与普通无源码软件（以 C:\Program Files\Everything 为标杆）的识别、多启动方案配置、一键拉起、源码新鲜度提示以及右侧应用指挥卡与实时 stdout/stderr 日志流
 updated_at: "2026-12-24"
 ---
 
 # 步骤 2：源码 EXE 与普通桌面应用聚合及日志指挥卡
 
-> 状态：**🚧 施工中（2026-12-24 已启动）** ｜ 对应[执行路线图](../学习目标实现步骤.md)
+> 状态：**✅ 全段收官（2026-12-24 已验收）** ｜ 对应[执行路线图](../学习目标实现步骤.md)
 
 把用户需求中的两类本地可执行应用——**带源码的 EXE 应用**（如 `F:\okzkx\bevy` → `target\release\ash_renderer.exe`）与**普通不带源码的桌面软件**——从「能识别」推进到「配得顺手、一点即开、打完能看实时输出日志」，把右侧工作区的「应用指挥卡」彻底打磨成形。
 
@@ -36,7 +36,7 @@ updated_at: "2026-12-24"
 
 ## 结果
 
-尚未开工（2026-12-24 已立案）。
+已于 2026-12-24 完成 `2.1` 与 `2.2` 两段全部交付并合并至 `step/2`：深化了多目标源码发现与轻量新鲜度对比，落地多套启动方案、按需用户触发的可取消后台构建器、5000 行环形日志缓冲、普通软件只读智能筛选、窗口拖放导入、档案编辑与安全移除弹窗以及右侧「应用指挥卡」工作台。`vitest` 5/5、`cargo test --workspace` 24/24（含 `F:\okzkx\bevy` 真实拉起 `ash_renderer.exe` 与 `C:\Program Files\Everything` 只读提纯测试）、`cargo clippy` 零警告及 Release `.exe` 三视角审图与 `WM_CLOSE` 全绿。
 
 ## 施工顺序
 
