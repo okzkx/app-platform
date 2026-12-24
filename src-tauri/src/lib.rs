@@ -64,7 +64,7 @@ pub fn run(opts: CliOptions) {
                         }
                         WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
                             persist_window_bounds(&win_ev, &svc_ev);
-                            svc_ev.stop_process_monitor();
+                            svc_ev.cleanup_on_platform_exit();
                         }
                         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                             persist_window_bounds(&win_ev, &svc_ev);
@@ -105,6 +105,11 @@ pub fn run(opts: CliOptions) {
             commands::app_get_build_status,
             commands::process_get_snapshot,
             commands::process_refresh_now,
+            commands::process_focus_window,
+            commands::process_graceful_close,
+            commands::process_kill_tree,
+            commands::process_restart,
+            commands::process_graceful_close_batch,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");

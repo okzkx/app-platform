@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -15,12 +17,17 @@ use crate::detector::source_exe::{
 use crate::detector::{candidate_to_entry, detect_path, scan_parent_directory};
 use crate::launcher::{
     AppLauncher, BuildJobSnapshot, BuildRunner, LaunchedInstance, LogEventCallback, LogSnapshot,
+    kill_pid_tree,
 };
 use crate::model::{
-    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
-    LaunchProfile, RuntimeOverviewSnapshot, WorkSet,
+    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate,
+    ExitProcessPolicy, FreshnessInfo, LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot,
+    WorkSet,
 };
-use crate::process::{ProcessMonitor, RuntimeEventCallback};
+use crate::process::{
+    ProcessMonitor, RuntimeEventCallback, enumerate_main_windows_for_pids,
+    focus_and_restore_window, post_wm_close,
+};
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
     path_compare_key,
@@ -118,6 +125,291 @@ impl AppPlatformService {
     pub fn refresh_runtime_now(&self) -> Result<RuntimeOverviewSnapshot> {
         let reg = self.store.load_registry()?;
         Ok(self.monitor.poll_once(&reg.apps, &self.launcher, true))
+    }
+
+    /// 唤出并置顶受管应用的主窗口；若为托盘常驻单实例软件（如 Everything）无可见主窗，则通过再次拉起主程序唤出其窗口。
+    pub fn focus_app_window(&self, app_id: &str) -> Result<ProcessActionResult> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?
+            .clone();
+
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, false);
+        let pids: HashSet<u32> = self.monitor.managed_pids_for_app(app_id).into_iter().collect();
+        let windows = enumerate_main_windows_for_pids(&pids);
+
+        if let Some(primary) = windows.first() {
+            let ok = focus_and_restore_window(primary.hwnd);
+            self.monitor.record_event(
+                &app.id,
+                &app.name,
+                "focused",
+                format!("已唤出主窗口「{}」(PID {})", primary.title, primary.pid),
+            );
+            return Ok(ProcessActionResult {
+                ok,
+                app_id: app.id,
+                affected_pids: vec![primary.pid],
+                action: "focus".to_string(),
+                message: format!("已将「{}」窗口置顶唤出", app.name),
+            });
+        }
+
+        // 兜底：托盘常驻单实例程序（无可见主窗）再次启动主程序即可由软件自行激活主窗
+        let exe_path = app.effective_profile().exe_path;
+        if !exe_path.is_empty() && Path::new(&exe_path).is_file() {
+            let inst = self.launch_app(app_id, None)?;
+            self.monitor.record_event(
+                &app.id,
+                &app.name,
+                "focused",
+                format!("未发现可见窗口，已通过再次拉起唤出单实例程序 (PID {})", inst.pid),
+            );
+            return Ok(ProcessActionResult {
+                ok: true,
+                app_id: app.id,
+                affected_pids: vec![inst.pid],
+                action: "focus_relaunch".to_string(),
+                message: format!("已通过再次激活主程序唤出「{}」", app.name),
+            });
+        }
+
+        Ok(ProcessActionResult {
+            ok: false,
+            app_id: app.id,
+            affected_pids: Vec::new(),
+            action: "focus".to_string(),
+            message: format!("「{}」当前没有可见主窗口可唤出", app.name),
+        })
+    }
+
+    /// 温和关闭受管应用：向受管进程树内全部可见主窗口发送 `WM_CLOSE`，在超时内等待自然退出。
+    pub fn graceful_close_app(
+        &self,
+        app_id: &str,
+        timeout_ms: Option<u64>,
+    ) -> Result<ProcessActionResult> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?
+            .clone();
+
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, false);
+        let pids: HashSet<u32> = self.monitor.managed_pids_for_app(app_id).into_iter().collect();
+        if pids.is_empty() {
+            return Ok(ProcessActionResult {
+                ok: true,
+                app_id: app.id,
+                affected_pids: Vec::new(),
+                action: "graceful_close".to_string(),
+                message: format!("「{}」当前未在运行", app.name),
+            });
+        }
+
+        let windows = enumerate_main_windows_for_pids(&pids);
+        if windows.is_empty() {
+            return Ok(ProcessActionResult {
+                ok: false,
+                app_id: app.id,
+                affected_pids: Vec::new(),
+                action: "graceful_close".to_string(),
+                message: format!(
+                    "「{}」当前无可见主窗口接收 WM_CLOSE（可能为后台/无头进程），如需关闭请使用「结束进程树」",
+                    app.name
+                ),
+            });
+        }
+
+        let mut sent_pids = Vec::new();
+        for win in &windows {
+            if post_wm_close(win.hwnd) && !sent_pids.contains(&win.pid) {
+                sent_pids.push(win.pid);
+            }
+        }
+
+        let wait_limit = Duration::from_millis(timeout_ms.unwrap_or(2500).clamp(300, 10_000));
+        let start = Instant::now();
+        let mut all_closed = false;
+        while start.elapsed() < wait_limit {
+            let snap = self.monitor.poll_once(&reg.apps, &self.launcher, false);
+            let still_has_sent = snap
+                .apps
+                .iter()
+                .find(|a| a.app_id == app_id)
+                .is_some_and(|a| {
+                    let live = self.monitor.managed_pids_for_app(app_id);
+                    sent_pids.iter().any(|p| live.contains(p)) && a.instance_count > 0
+                });
+            if !still_has_sent {
+                all_closed = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(150));
+        }
+
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
+        let msg = if all_closed {
+            format!("已温和关闭「{}」", app.name)
+        } else {
+            format!(
+                "已向「{}」发送温和关闭（WM_CLOSE），部分窗口尚未退出（可能在等待保存确认），可按需升级为「结束进程树」",
+                app.name
+            )
+        };
+        self.monitor
+            .record_event(&app.id, &app.name, "graceful_close", &msg);
+
+        Ok(ProcessActionResult {
+            ok: all_closed,
+            app_id: app.id,
+            affected_pids: sent_pids,
+            action: "graceful_close".to_string(),
+            message: msg,
+        })
+    }
+
+    /// 强杀受管应用整棵进程树（或树内经安全白名单校验的单个 PID 子树），严禁越权终止非受管进程。
+    pub fn kill_app_process_tree(
+        &self,
+        app_id: &str,
+        target_pid: Option<u32>,
+    ) -> Result<ProcessActionResult> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?
+            .clone();
+
+        let snap = self.monitor.poll_once(&reg.apps, &self.launcher, false);
+
+        let pids_to_kill: Vec<u32> = if let Some(pid) = target_pid {
+            // 安全红线：强制校验目标 PID 必须属于该受管应用的合法进程树
+            if !self.monitor.is_pid_managed_by_app(app_id, pid) {
+                bail!("安全拦截：PID {pid} 不属于受管应用「{}」的进程树，已拒绝终止操作", app.name);
+            }
+            vec![pid]
+        } else {
+            snap.apps
+                .iter()
+                .find(|a| a.app_id == app_id)
+                .map(|a| a.roots.iter().map(|r| r.pid).collect())
+                .unwrap_or_default()
+        };
+
+        if pids_to_kill.is_empty() {
+            return Ok(ProcessActionResult {
+                ok: true,
+                app_id: app.id,
+                affected_pids: Vec::new(),
+                action: "kill_tree".to_string(),
+                message: format!("「{}」当前没有运行中的受管进程", app.name),
+            });
+        }
+
+        for &pid in &pids_to_kill {
+            kill_pid_tree(pid);
+        }
+
+        thread::sleep(Duration::from_millis(250));
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
+        let msg = format!(
+            "已清理「{}」进程树（根 PID：{}）",
+            app.name,
+            pids_to_kill
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        self.monitor
+            .record_event(&app.id, &app.name, "killed_tree", &msg);
+
+        Ok(ProcessActionResult {
+            ok: true,
+            app_id: app.id,
+            affected_pids: pids_to_kill,
+            action: "kill_tree".to_string(),
+            message: msg,
+        })
+    }
+
+    /// 一键重启：先尝试温和关闭并等待自然退出，再按当前生效方案重新启动。
+    pub fn restart_app(
+        &self,
+        app_id: &str,
+        profile_id: Option<&str>,
+    ) -> Result<ProcessActionResult> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?
+            .clone();
+
+        let _ = self.graceful_close_app(app_id, Some(2200))?;
+        let inst = self.launch_app(app_id, profile_id)?;
+        let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
+        let msg = format!("已重启「{}」(新 PID {})", app.name, inst.pid);
+        self.monitor
+            .record_event(&app.id, &app.name, "restarted", &msg);
+
+        Ok(ProcessActionResult {
+            ok: true,
+            app_id: app.id,
+            affected_pids: vec![inst.pid],
+            action: "restart".to_string(),
+            message: msg,
+        })
+    }
+
+    /// 批量温和关闭多个受管应用（仅发 WM_CLOSE，绝不默认强杀）。
+    pub fn graceful_close_batch(&self, app_ids: &[String]) -> Result<Vec<ProcessActionResult>> {
+        let mut results = Vec::with_capacity(app_ids.len());
+        for id in app_ids {
+            match self.graceful_close_app(id, Some(1800)) {
+                Ok(res) => results.push(res),
+                Err(err) => results.push(ProcessActionResult {
+                    ok: false,
+                    app_id: id.clone(),
+                    affected_pids: Vec::new(),
+                    action: "graceful_close".to_string(),
+                    message: err.to_string(),
+                }),
+            }
+        }
+        Ok(results)
+    }
+
+    /// 平台退出回收：严格遵守用户偏好策略，默认只停监控与托管后台服务，绝不误杀用户外部保留应用。
+    pub fn cleanup_on_platform_exit(&self) {
+        let policy = self
+            .store
+            .load_preferences()
+            .map(|p| p.exit_process_policy)
+            .unwrap_or(ExitProcessPolicy::KeepExternalStopManaged);
+
+        if policy == ExitProcessPolicy::GracefulClosePlatformLaunched {
+            let platform_app_ids: HashSet<String> = self
+                .launcher
+                .all_launched_instances()
+                .into_iter()
+                .map(|i| i.app_id)
+                .collect();
+            for app_id in platform_app_ids {
+                let _ = self.graceful_close_app(&app_id, Some(1200));
+            }
+        }
+
+        self.stop_process_monitor();
     }
 
     pub fn bootstrap(&self) -> Result<BootstrapPayload> {
@@ -591,5 +883,28 @@ mod tests {
         let after = svc.remove_app(&added.app.id).unwrap();
         assert!(after.apps.is_empty());
         assert!(tauri_dir.is_dir());
+    }
+
+    #[test]
+    fn rejects_killing_unmanaged_arbitrary_pid() {
+        let state_tmp = TempDir::new().unwrap();
+        let app_tmp = TempDir::new().unwrap();
+        let fake_exe = app_tmp.path().join("Sample.exe");
+        std::fs::write(&fake_exe, b"MZ").unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        let added = svc
+            .add_app_from_path(&fake_exe.to_string_lossy(), None, None)
+            .unwrap();
+
+        // 传入当前测试进程自身 PID（不属于 Sample.exe 进程树），必须被安全拦截拒绝
+        let err = svc
+            .kill_app_process_tree(&added.app.id, Some(std::process::id()))
+            .unwrap_err();
+        assert!(err.to_string().contains("安全拦截"));
     }
 }
