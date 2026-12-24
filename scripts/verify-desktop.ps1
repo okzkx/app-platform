@@ -4,7 +4,9 @@ param(
   [string]$OutPrefix = 'ap-verify',
   [switch]$SeedSamples,
   [string]$SingleView = '',
-  [string]$SelectedAppId = 'app_demo_bevy'
+  [string]$SelectedAppId = 'app_demo_bevy',
+  [string]$Theme = 'light',
+  [int]$WaitSeconds = 5
 )
 
 $ErrorActionPreference = 'Stop'
@@ -181,6 +183,50 @@ function Invoke-SinglePerspective(
         addedAt = 1766500020
       }
     }
+    if (Test-Path -LiteralPath 'F:\okzkx\agent-mgr\mcp_config.json') {
+      $apps += [ordered]@{
+        id = 'app_demo_am'
+        name = 'Agent Mgr'
+        originalName = 'Agent Mgr'
+        kind = 'tauri_mcp'
+        rootPath = 'F:\okzkx\agent-mgr'
+        entryPath = 'F:\okzkx\agent-mgr'
+        candidateExes = @()
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = 'F:\okzkx\agent-mgr\mcp_config.json'
+          serverName = 'agent-mgr'
+          pluginRoot = 'F:\okzkx\agent-mgr'
+          pluginId = 'agent-mgr'
+          command = 'node'
+          args = @('${PLUGIN_ROOT}/bin/launch-mcp.mjs', '--data_dir=${PLUGIN_DATA}')
+        }
+        peMeta = @{}
+        group = '效率插件'
+        tags = @('MCP', 'Skills')
+        note = 'Node 引导式 SEP-1865 MCP 右侧直显样板'
+        pinned = $false
+        addedAt = 1766500030
+      }
+    }
+    if (Test-Path -LiteralPath 'F:\okzkx\feishu-claude-app\src-tauri\tauri.conf.json') {
+      $apps += [ordered]@{
+        id = 'app_demo_feishu'
+        name = 'feishu-claude-app'
+        originalName = 'feishu-claude-app'
+        kind = 'tauri_source'
+        rootPath = 'F:\okzkx\feishu-claude-app'
+        entryPath = 'F:\okzkx\feishu-claude-app'
+        candidateExes = @()
+        profiles = @()
+        peMeta = @{}
+        group = '源码工程'
+        tags = @('Tauri')
+        note = '未接 MCP 的自有源码 Tauri 样板'
+        pinned = $false
+        addedAt = 1766500040
+      }
+    }
 
     $reg = [ordered]@{
       schemaVersion = 1
@@ -193,6 +239,12 @@ function Invoke-SinglePerspective(
       ($reg | ConvertTo-Json -Depth 8),
       $utf8
     )
+  }
+
+  $mcpWatchNames = @('projects-mgr-mcp', 'agent-mgr-mcp')
+  $beforeMcpPids = @{}
+  foreach ($n in $mcpWatchNames) {
+    $beforeMcpPids[$n] = @(Get-Process -Name $n -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
   }
 
   $proc = Start-Process -FilePath $ExePath -ArgumentList @('--state-dir', $stateDir) -PassThru
@@ -213,8 +265,8 @@ function Invoke-SinglePerspective(
       throw "[$Tag] 未找到可见主窗口（>=600x400）"
     }
 
-    # 等待 WebView2 首屏加载与图标渲染完成
-    Start-Sleep -Seconds 4
+    # 等待 WebView2 首屏加载与内嵌 MCP 首屏渲染完成
+    Start-Sleep -Seconds $WaitSeconds
 
     $rect = New-Object ApWinVerify+RECT
     [ApWinVerify]::GetWindowRect($hwnd, [ref]$rect) | Out-Null
@@ -242,7 +294,18 @@ function Invoke-SinglePerspective(
     if ($proc.ExitCode -ne 0) {
       throw "[$Tag] 进程退出码非零：ExitCode=$($proc.ExitCode)"
     }
-    Write-Host "[OK] $Tag => $pngPath (${w}x${h}, ExitCode=$($proc.ExitCode))"
+
+    # 验证退出后无新增残留 MCP 子进程
+    Start-Sleep -Milliseconds 600
+    foreach ($n in $mcpWatchNames) {
+      $afterPids = @(Get-Process -Name $n -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+      $leaked = @($afterPids | Where-Object { $beforeMcpPids[$n] -notcontains $_ })
+      if ($leaked.Count -gt 0) {
+        throw "[$Tag] 退出后发现残留 MCP 子进程 $n PID=$($leaked -join ',')"
+      }
+    }
+
+    Write-Host "[OK] $Tag => $pngPath (${w}x${h}, ExitCode=$($proc.ExitCode), 0 leaked MCP procs)"
   } finally {
     if (-not $proc.HasExited) {
       Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -252,7 +315,7 @@ function Invoke-SinglePerspective(
 }
 
 if (-not [string]::IsNullOrWhiteSpace($SingleView)) {
-  Invoke-SinglePerspective -Tag $SingleView -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView $SingleView
+  Invoke-SinglePerspective -Tag "$SingleView-$Theme" -Theme $Theme -Zoom 1.0 -Maximized $false -ActiveView $SingleView
 } else {
   Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench'
   Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench'

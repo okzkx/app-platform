@@ -397,19 +397,23 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                 </div>
               )}
 
-              {frame.session && !frame.loading && (
-                <iframe
-                  key={`${id}-${frame.reloadNonce}`}
-                  ref={(el) => {
-                    if (el) iframeRefs.current.set(id, el);
-                    else iframeRefs.current.delete(id);
-                  }}
-                  className="ap-embed-iframe"
-                  title={`${frame.appName} (SEP-1865 MCP App)`}
-                  srcDoc={frame.session.html}
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                />
-              )}
+              {frame.session && !frame.loading && (() => {
+                const embedUrl = transport.getMcpEmbedUrl?.(id, frame.reloadNonce) ?? null;
+                return (
+                  <iframe
+                    key={`${id}-${frame.reloadNonce}`}
+                    ref={(el) => {
+                      if (el) iframeRefs.current.set(id, el);
+                      else iframeRefs.current.delete(id);
+                    }}
+                    className="ap-embed-iframe"
+                    title={`${frame.appName} (SEP-1865 MCP App)`}
+                    src={embedUrl ?? undefined}
+                    srcDoc={embedUrl ? undefined : frame.session.html}
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                  />
+                );
+              })()}
             </div>
           </div>
         );

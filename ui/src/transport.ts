@@ -80,6 +80,7 @@ export interface AppPlatformTransport {
   mcpCallTool(appId: string, toolName: string, args: Record<string, unknown>): Promise<unknown>;
   mcpReadResource(appId: string, uri: string): Promise<unknown>;
   mcpListSessions(): Promise<McpSessionSummaryDto[]>;
+  getMcpEmbedUrl?(appId: string, nonce: number): string | null;
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void;
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
@@ -267,6 +268,10 @@ class TauriAppTransport implements AppPlatformTransport {
 
   mcpListSessions(): Promise<McpSessionSummaryDto[]> {
     return invoke<McpSessionSummaryDto[]>('mcp_list_sessions');
+  }
+
+  getMcpEmbedUrl(appId: string, nonce: number): string {
+    return `http://mcp-embed.localhost/app/${encodeURIComponent(appId)}/${nonce}`;
   }
 
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void {

@@ -866,6 +866,10 @@ impl AppPlatformService {
         self.builder.get_status(app_id)
     }
 
+    pub fn mcp_cached_html(&self, app_id: &str) -> Option<String> {
+        self.mcp_host.cached_html(app_id)
+    }
+
     /// 在 Windows 资源管理器中定位文件或打开目录（附带防黑窗标记）。
     pub fn open_in_explorer(&self, raw_path: &str) -> Result<()> {
         let p = Path::new(raw_path);

@@ -54,9 +54,11 @@ export async function handleEmbeddedMcpMessage(
               name: 'app-platform',
               version: '0.1.0',
             },
-            // 对齐 Antigravity Global 模式：不声明对话会话能力，仅开放安全外链
+            // 对齐 Antigravity Global 模式：不声明对话会话能力，开放工具/资源转发与安全外链
             hostCapabilities: {
               openLinks: {},
+              serverTools: {},
+              serverResources: {},
             },
             hostContext: buildMcpHostContext(themeId),
           },
