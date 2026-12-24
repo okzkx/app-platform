@@ -149,3 +149,26 @@ export const IconWinClose: React.FC<IconProps> = ({ size = 12, className }) => (
     <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" strokeWidth="1.15" />
   </svg>
 );
+
+export const IconSort: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M2.5 4.5H13.5M4.5 8H11.5M6.5 11.5H9.5"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const IconCheck: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M3.2 8.4L6.4 11.5L12.8 4.8"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

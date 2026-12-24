@@ -226,10 +226,10 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
           <div style={{ flex: 1, minWidth: 220 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: 17.5 }}>{app.name}</h2>
-              <span className="ap-badge is-accent">{appKindLabel(app.kind)}</span>
-              <span className="ap-badge">{app.group}</span>
+              <span className="ap-pill">{appKindLabel(app.kind)}</span>
+              <span className="ap-pill">{app.group}</span>
               {app.peMeta.fileVersion && (
-                <span className="ap-badge ap-mono">v{app.peMeta.fileVersion}</span>
+                <span className="ap-pill ap-mono">v{app.peMeta.fileVersion}</span>
               )}
               {app.tags.map((t) => (
                 <span key={t} className="ap-badge is-info">
@@ -447,7 +447,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                       <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
                         <button
                           type="button"
-                          className="ap-btn ap-btn-sm ap-btn-primary"
+                          className="ap-btn ap-btn-sm ap-btn-accent-soft"
                           onClick={() => void handleLaunch(prof.id)}
                         >
                           启动

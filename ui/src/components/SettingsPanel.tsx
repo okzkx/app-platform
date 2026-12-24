@@ -39,42 +39,52 @@ const SECTION_TABS: { id: SettingsSection; label: string }[] = [
 const THEME_CARDS: {
   id: ThemeId;
   label: string;
+  badge?: string;
   desc: string;
+  topbar: string;
   canvas: string;
   rail: string;
   card: string;
   border: string;
   accent: string;
+  text: string;
 }[] = [
   {
     id: 'light',
     label: '暖纸浅色',
-    desc: '米白浮卡 · 默认',
+    badge: '默认推荐',
+    desc: '暖米画布配象牙白浮卡',
+    topbar: '#f2eccd',
     canvas: '#f8f4d8',
     rail: '#f4efd2',
     card: '#fcfcf3',
     border: '#ddd6b8',
     accent: '#1b568e',
+    text: '#2c2a24',
   },
   {
     id: 'dark',
-    label: '深色石墨',
-    desc: '低眩光暗色工作台',
+    label: '深色模式',
+    desc: '低眩光炭黑工作台',
+    topbar: '#16191f',
     canvas: '#121418',
     rail: '#16191f',
     card: '#1d2129',
     border: '#282d38',
     accent: '#6ea0ff',
+    text: '#ebedf2',
   },
   {
     id: 'warm_beige',
-    label: '羊皮纸',
-    desc: '高对比暖调纸感',
+    label: '米黄羊皮纸',
+    desc: '高对比温润羊皮纸感',
+    topbar: '#f2ead6',
     canvas: '#fbf8ee',
     rail: '#f5efe0',
     card: '#fdf9ed',
     border: '#e1d6b8',
     accent: '#1e6a9e',
+    text: '#252017',
   },
 ];
 
@@ -197,27 +207,51 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           aria-hidden="true"
                         >
                           <div
-                            className="ap-theme-preview-rail"
-                            style={{ background: card.rail, borderRightColor: card.border }}
+                            className="ap-theme-preview-top"
+                            style={{ background: card.topbar, borderBottomColor: card.border }}
                           >
                             <span
-                              className="ap-theme-preview-pill"
+                              className="ap-theme-preview-dot"
                               style={{ background: card.accent }}
                             />
                             <span
-                              className="ap-theme-preview-line"
-                              style={{ background: card.border }}
+                              className="ap-theme-preview-bar"
+                              style={{ background: card.text, opacity: 0.32 }}
                             />
                           </div>
-                          <div className="ap-theme-preview-main">
-                            <span
-                              className="ap-theme-preview-card"
-                              style={{ background: card.card, borderColor: card.border }}
-                            />
-                            <span
-                              className="ap-theme-preview-accent"
-                              style={{ background: card.accent }}
-                            />
+                          <div className="ap-theme-preview-body">
+                            <div
+                              className="ap-theme-preview-rail"
+                              style={{ background: card.rail, borderRightColor: card.border }}
+                            >
+                              <span
+                                className="ap-theme-preview-pill"
+                                style={{ background: card.accent, opacity: 0.85 }}
+                              />
+                              <span
+                                className="ap-theme-preview-line"
+                                style={{ background: card.border }}
+                              />
+                            </div>
+                            <div className="ap-theme-preview-main">
+                              <div
+                                className="ap-theme-preview-card"
+                                style={{ background: card.card, borderColor: card.border }}
+                              >
+                                <span
+                                  className="ap-theme-preview-textline"
+                                  style={{ background: card.text, opacity: 0.72, width: '68%' }}
+                                />
+                                <span
+                                  className="ap-theme-preview-textline"
+                                  style={{ background: card.text, opacity: 0.34, width: '90%' }}
+                                />
+                                <span
+                                  className="ap-theme-preview-textline"
+                                  style={{ background: card.accent, opacity: 0.82, width: '44%' }}
+                                />
+                              </div>
+                            </div>
                           </div>
                         </div>
                         <div className="ap-theme-card-meta">
@@ -426,7 +460,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         key={preset.ms}
                         type="button"
                         className={`ap-btn ap-btn-sm ${
-                          prefs.pollIntervalMs === preset.ms ? 'ap-btn-primary' : ''
+                          prefs.pollIntervalMs === preset.ms ? 'ap-btn-accent-soft' : ''
                         }`}
                         onClick={() => onUpdatePrefs({ pollIntervalMs: preset.ms })}
                       >
@@ -613,8 +647,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <span className="ap-settings-hint">
             所有配置自动原子保存 · <span className="ap-kbd">Ctrl + ,</span> 随时开关
           </span>
-          <button type="button" className="ap-btn ap-btn-primary ap-btn-sm" onClick={onClose}>
-            完成
+          <button type="button" className="ap-btn ap-btn-subtle ap-btn-sm" onClick={onClose}>
+            完成 Esc
           </button>
         </div>
       </aside>
