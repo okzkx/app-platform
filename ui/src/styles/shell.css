@@ -883,7 +883,8 @@
 }
 
 /* 模态弹窗 */
-.ap-root .ap-modal-backdrop {
+.ap-root .ap-modal-backdrop,
+.ap-root .ap-modal-overlay {
   position: fixed;
   inset: 0;
   background: var(--backdrop);

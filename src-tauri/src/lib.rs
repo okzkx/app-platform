@@ -3,15 +3,19 @@
 mod commands;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use app_platform::cli::CliOptions;
 use app_platform::logging;
-use app_platform::model::{DisplayRect, clamp_ui_zoom, sanitize_window_bounds};
+use app_platform::model::{AppKind, DisplayRect, clamp_ui_zoom, sanitize_window_bounds};
 use app_platform::service::AppPlatformService;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WindowEvent};
 
 pub struct AppState {
     pub service: AppPlatformService,
+    pub force_quit: Arc<AtomicBool>,
 }
 
 #[tauri::command]
@@ -25,7 +29,8 @@ fn set_ui_zoom(app: tauri::AppHandle, zoom: f64) -> Result<f64, String> {
 }
 
 #[tauri::command]
-fn force_close_window(app: tauri::AppHandle) -> Result<(), String> {
+fn force_close_window(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.force_quit.store(true, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window("main") {
         win.destroy().map_err(|e| format!("关闭窗口失败：{e}"))?;
     }
@@ -34,11 +39,16 @@ fn force_close_window(app: tauri::AppHandle) -> Result<(), String> {
 
 pub fn run(opts: CliOptions) {
     let service = AppPlatformService::new(&opts).expect("初始化 app-platform 核心业务服务失败");
+    let force_quit = Arc::new(AtomicBool::new(false));
     let svc_for_setup = service.clone();
+    let fq_for_setup = Arc::clone(&force_quit);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { service })
+        .manage(AppState {
+            service,
+            force_quit,
+        })
         .register_uri_scheme_protocol("mcp-embed", |ctx, request| {
             let path = request.uri().path();
             let app_id = path
@@ -73,8 +83,17 @@ pub fn run(opts: CliOptions) {
             let rt_handle = app.handle().clone();
             svc_for_setup.set_runtime_event_callback(Arc::new(move |snap| {
                 let _ = rt_handle.emit("ap://runtime-snapshot", &snap);
+                if let Some(tray) = rt_handle.tray_by_id("main-tray") {
+                    let tip = format!(
+                        "app-platform · 运行 {} 应用 / {} 进程 / 内嵌 {}",
+                        snap.running_app_count, snap.total_process_count, snap.embedded_app_count
+                    );
+                    let _ = tray.set_tooltip(Some(tip));
+                }
             }));
             svc_for_setup.start_process_monitor();
+
+            setup_system_tray(app.handle(), &svc_for_setup, Arc::clone(&fq_for_setup));
 
             if let Some(window) = app.get_webview_window("main") {
                 restore_window_bounds(&window, &svc_for_setup);
@@ -82,13 +101,28 @@ pub fn run(opts: CliOptions) {
 
                 let svc_ev = svc_for_setup.clone();
                 let win_ev = window.clone();
+                let fq_ev = Arc::clone(&fq_for_setup);
                 window.on_window_event(move |event| {
                     match event {
                         WindowEvent::Focused(focused) => {
                             svc_ev.set_monitor_window_visible(*focused);
                         }
-                        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
-                            persist_window_bounds(&win_ev, &svc_ev);
+                        WindowEvent::CloseRequested { api, .. } => {
+                            let to_tray = !fq_ev.load(Ordering::SeqCst)
+                                && svc_ev
+                                    .get_preferences()
+                                    .map(|p| p.minimize_to_tray)
+                                    .unwrap_or(false);
+                            if to_tray {
+                                api.prevent_close();
+                                let _ = win_ev.hide();
+                                svc_ev.set_monitor_window_visible(false);
+                            } else {
+                                persist_window_bounds(&win_ev, &svc_ev);
+                                svc_ev.cleanup_on_platform_exit();
+                            }
+                        }
+                        WindowEvent::Destroyed => {
                             svc_ev.cleanup_on_platform_exit();
                         }
                         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
@@ -222,4 +256,119 @@ fn persist_window_bounds(window: &tauri::WebviewWindow, svc: &AppPlatformService
 /// 让 `agent-mgr` 等单入口双宿应用在子 `<iframe>` 中精准走 SEP-1865 MCP 宿主模式，同时彻底隔离外层 Tauri IPC。
 fn inject_mcp_iframe_isolation_shim(html: &str) -> String {
     html.replace("__TAURI_INTERNALS__", "__AP_MCP_ISOLATED_TAURI_INTERNALS__")
+}
+
+fn show_and_focus_main(app: &tauri::AppHandle, svc: &AppPlatformService) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        svc.set_monitor_window_visible(true);
+    }
+}
+
+fn setup_system_tray(
+    app: &tauri::AppHandle,
+    svc: &AppPlatformService,
+    force_quit: Arc<AtomicBool>,
+) {
+    let mut builder = MenuBuilder::new(app);
+    if let Ok(show_item) = MenuItemBuilder::with_id("tray_show", "显示主窗口").build(app) {
+        builder = builder.item(&show_item);
+    }
+
+    let snap = svc.get_runtime_snapshot();
+    if let Ok(status_item) = MenuItemBuilder::with_id(
+        "tray_status",
+        format!(
+            "运行状态：{} 应用运行 · {} 进程",
+            snap.running_app_count, snap.total_process_count
+        ),
+    )
+    .enabled(false)
+    .build(app)
+    {
+        builder = builder.item(&status_item);
+    }
+
+    if let Ok(reg) = svc.list_registry() {
+        let pinned: Vec<_> = reg.apps.into_iter().filter(|a| a.pinned).take(5).collect();
+        if !pinned.is_empty() {
+            builder = builder.separator();
+            for app_entry in pinned {
+                let id = format!("tray_launch::{}", app_entry.id);
+                let label = if app_entry.kind == AppKind::TauriMcp {
+                    format!("打开内嵌：{}", app_entry.name)
+                } else {
+                    format!("快捷启动：{}", app_entry.name)
+                };
+                if let Ok(item) = MenuItemBuilder::with_id(id, label).build(app) {
+                    builder = builder.item(&item);
+                }
+            }
+        }
+    }
+
+    builder = builder.separator();
+    if let Ok(quit_item) = MenuItemBuilder::with_id("tray_quit", "彻底退出").build(app) {
+        builder = builder.item(&quit_item);
+    }
+
+    let Ok(menu) = builder.build() else {
+        return;
+    };
+
+    let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .tooltip("app-platform · 本地应用聚合平台")
+        .show_menu_on_left_click(false);
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+
+    let svc_menu = svc.clone();
+    let svc_click = svc.clone();
+    let fq_menu = Arc::clone(&force_quit);
+    let _ = tray_builder
+        .on_tray_icon_event(move |tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_and_focus_main(tray.app_handle(), &svc_click);
+            }
+        })
+        .on_menu_event(move |app_handle, event| {
+            let id = event.id().as_ref();
+            if id == "tray_show" {
+                show_and_focus_main(app_handle, &svc_menu);
+            } else if id == "tray_quit" {
+                fq_menu.store(true, Ordering::SeqCst);
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    persist_window_bounds(&win, &svc_menu);
+                }
+                svc_menu.cleanup_on_platform_exit();
+                app_handle.exit(0);
+            } else if let Some(app_id) = id.strip_prefix("tray_launch::") {
+                let target_id = app_id.to_string();
+                let is_mcp = svc_menu
+                    .list_registry()
+                    .ok()
+                    .and_then(|r| r.apps.into_iter().find(|a| a.id == target_id))
+                    .map(|a| a.kind == AppKind::TauriMcp)
+                    .unwrap_or(false);
+                if is_mcp {
+                    show_and_focus_main(app_handle, &svc_menu);
+                } else {
+                    let svc_bg = svc_menu.clone();
+                    std::thread::spawn(move || {
+                        let _ = svc_bg.launch_app(&target_id, None);
+                    });
+                }
+            }
+        })
+        .build(app);
 }
