@@ -10,6 +10,7 @@ import {
 import {
   IconCheck,
   IconEmbed,
+  IconManage,
   IconPin,
   IconPinFilled,
   IconPlay,
@@ -24,6 +25,7 @@ interface AppSidebarProps {
   width: number;
   apps: AppEntry[];
   selectedAppId: string | null;
+  manageActive?: boolean;
   filter: SidebarFilter;
   sort: SidebarSort;
   runtimeByApp: Record<string, AppRuntimeSnapshot>;
@@ -32,6 +34,7 @@ interface AppSidebarProps {
   onResizeCommit: (width: number) => void;
   onChangeFilter: (filter: SidebarFilter) => void;
   onChangeSort: (sort: SidebarSort) => void;
+  onSelectManage?: () => void;
   onSelectApp: (appId: string) => void;
   onQuickEmbed?: (appId: string) => void;
   onQuickLaunch?: (appId: string) => void;
@@ -74,6 +77,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   width,
   apps,
   selectedAppId,
+  manageActive = false,
   filter,
   sort,
   runtimeByApp,
@@ -82,6 +86,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onResizeCommit,
   onChangeFilter,
   onChangeSort,
+  onSelectManage,
   onSelectApp,
   onQuickEmbed,
   onQuickLaunch,
@@ -264,6 +269,28 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             </div>
           </div>
         </div>
+
+        {/* 左侧最上方固定「应用管理」总入口：支持不选择任何应用直接管理全部清册 */}
+        {onSelectManage && (
+          <div className="ap-sb-top-nav">
+            <button
+              type="button"
+              className={`ap-sb-manage-entry ${manageActive ? 'is-active' : ''}`}
+              aria-current={manageActive ? 'page' : undefined}
+              onClick={onSelectManage}
+              title="不选择任何应用，直接打开应用管理中心"
+            >
+              <span className="ap-sb-manage-ico" aria-hidden="true">
+                <IconManage size={14} />
+              </span>
+              <span className="ap-sb-manage-text">
+                <strong>应用管理</strong>
+                <span>全部应用 · 分组与维护</span>
+              </span>
+              <span className="ap-sb-manage-count ap-mono">{apps.length}</span>
+            </button>
+          </div>
+        )}
 
         {/* 暖纸搜索框与无框轻筛选条 */}
         <div className="ap-sidebar-head">

@@ -11,7 +11,11 @@ import {
   type AppRegistryData,
 } from './types';
 
-function createMockHarness(initialZoom = 1.3) {
+function createMockHarness(
+  initialZoom = 1.3,
+  initialSelectedAppId: string | null = 'app_bevy',
+  initialView: AppPreferences['activeView'] = 'workbench',
+) {
   let registry: AppRegistryData = {
     schemaVersion: 1,
     apps: [
@@ -78,7 +82,8 @@ function createMockHarness(initialZoom = 1.3) {
   let prefs: AppPreferences = {
     ...DEFAULT_PREFERENCES,
     uiZoom: initialZoom,
-    selectedAppId: 'app_bevy',
+    selectedAppId: initialSelectedAppId,
+    activeView: initialView,
   };
 
   const setUiZoom = vi.fn(async (z: number) => z);
@@ -150,7 +155,13 @@ function createMockHarness(initialZoom = 1.3) {
       errors: [],
       registry: structuredClone(registry),
     })),
-    updateApp: vi.fn(async () => structuredClone(registry)),
+    updateApp: vi.fn(async (updated) => {
+      registry = {
+        ...registry,
+        apps: registry.apps.map((a) => (a.id === updated.id ? structuredClone(updated) : a)),
+      };
+      return structuredClone(registry);
+    }),
     removeApp: vi.fn(async (id: string) => {
       registry = { ...registry, apps: registry.apps.filter((a) => a.id !== id) };
       return structuredClone(registry);
@@ -538,5 +549,52 @@ describe('App workbench shell', () => {
     // Ctrl+/ 打开快捷键速查弹窗
     fireEvent.keyDown(window, { key: '/', ctrlKey: true });
     expect(screen.getByRole('dialog', { name: '快捷键速查表' })).toBeInTheDocument();
+  });
+
+  it('supports unselected-app state via fixed top App Management entry without auto-selecting first app', async () => {
+    // 模拟未选择任何应用启动（selectedAppId: null）
+    const { transport, hostBridge } = createMockHarness(1.0, null, 'manage');
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    // 确认左侧最上方「应用管理」激活，右侧展示应用管理中心，未强行选中第一个应用或启动 MCP
+    await waitFor(() => {
+      expect(screen.getByLabelText('应用管理中心')).toBeInTheDocument();
+    });
+    const manageEntry = screen.getByRole('button', { name: /应用管理/ });
+    expect(manageEntry).toHaveAttribute('aria-current', 'page');
+    expect(transport.mcpEnsureStarted).not.toHaveBeenCalled();
+
+    // 在应用管理中心新建自定义分组并修改应用分组
+    fireEvent.click(screen.getByRole('button', { name: /新建分组/ }));
+    fireEvent.change(screen.getByLabelText('新分组名称'), { target: { value: 'AI 工具' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认添加分组' }));
+    await waitFor(() => {
+      expect(transport.addGroup).toHaveBeenCalledWith('AI 工具');
+    });
+
+    fireEvent.change(screen.getByLabelText('修改 Projects Mgr 分组'), {
+      target: { value: 'AI 工具' },
+    });
+    await waitFor(() => {
+      expect(transport.updateApp).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'app_pm', group: 'AI 工具' }),
+      );
+    });
+
+    // 从应用管理直达某应用 README 介绍页，再点左侧最上方「应用管理」取消选中任何应用
+    fireEvent.click(screen.getAllByRole('button', { name: '介绍' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '应用介绍' })).toBeInTheDocument();
+    });
+    expect(manageEntry).not.toHaveAttribute('aria-current', 'page');
+
+    fireEvent.click(manageEntry);
+    await waitFor(() => {
+      expect(screen.getByLabelText('应用管理中心')).toBeInTheDocument();
+    });
+    expect(manageEntry).toHaveAttribute('aria-current', 'page');
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedAppId: null, activeView: 'manage' }),
+    );
   });
 });

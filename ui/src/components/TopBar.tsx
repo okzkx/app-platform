@@ -110,7 +110,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="ap-brand-text">app-platform</span>
         </span>
 
-        {activeApp && (
+        {activeApp ? (
           <>
             <span className="ap-crumb-sep">/</span>
             <div className="ap-active-crumb">
@@ -120,6 +120,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span className="ap-pill ap-topbar-pill">{appKindLabel(activeApp.kind)}</span>
             </div>
           </>
+        ) : (
+          (activeView === 'manage' || activeView === 'workbench') && (
+            <>
+              <span className="ap-crumb-sep">/</span>
+              <div className="ap-active-crumb">
+                <span className="ap-active-name">应用管理</span>
+              </div>
+            </>
+          )
         )}
       </div>
 

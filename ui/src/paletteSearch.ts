@@ -13,6 +13,7 @@ export interface PaletteItem {
   app?: AppEntry;
   workSet?: WorkSet;
   commandId?:
+    | 'view:manage'
     | 'view:workbench'
     | 'view:processes'
     | 'view:overview'
@@ -61,6 +62,13 @@ const STATIC_COMMANDS: Array<{
   keywords: string;
   badge: string;
 }> = [
+  {
+    commandId: 'view:manage',
+    title: '打开「应用管理」中心',
+    subtitle: '不选择任何应用，统一检索、分组、重检与移除已聚合应用',
+    keywords: 'manage apps 应用管理 清册 分组 维护',
+    badge: '视图',
+  },
   {
     commandId: 'view:workbench',
     title: '切换到「应用工作台」',
