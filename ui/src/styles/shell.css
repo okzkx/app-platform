@@ -1,0 +1,1029 @@
+/* app-platform 无边框一体化主壳、高密度左侧应用监控栏与右侧浮卡工作区样式 */
+
+.ap-root,
+.ap-root *,
+.ap-root *::before,
+.ap-root *::after {
+  box-sizing: border-box;
+}
+
+.ap-root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.ap-root button,
+.ap-root input,
+.ap-root textarea,
+.ap-root select {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* 去除鼠标点击原生粗黑框，仅保留键盘导航柔和墨蓝光环 */
+.ap-root :focus {
+  outline: none;
+}
+
+.ap-root button:focus-visible,
+.ap-root [role='button']:focus-visible,
+.ap-root a:focus-visible,
+.ap-root input:focus-visible,
+.ap-root select:focus-visible,
+.ap-root textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.ap-root .ap-mono {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-root ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.ap-root ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ap-root ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-muted) 32%, transparent);
+  border-radius: 99px;
+}
+
+.ap-root ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg-muted) 55%, transparent);
+}
+
+/* ===== 无边框自定义集成顶栏 ===== */
+.ap-root .ap-topbar {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--bg-topbar);
+  border-bottom: 1px solid var(--border);
+  position: relative;
+  z-index: 20;
+}
+
+.ap-root .ap-topbar.has-win-controls {
+  padding-right: 0;
+}
+
+.ap-root .ap-topbar-left,
+.ap-root .ap-topbar-center,
+.ap-root .ap-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ap-root .ap-topbar-left {
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.ap-root .ap-topbar-center {
+  flex: none;
+}
+
+.ap-root .ap-topbar-right {
+  flex: 1 1 0;
+  justify-content: flex-end;
+}
+
+.ap-root .ap-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ap-root .ap-brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.ap-root .ap-crumb-sep {
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.ap-root .ap-active-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ap-root .ap-active-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+/* 通用按钮与图标按钮 */
+.ap-root .ap-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.ap-root .ap-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-icon-btn.is-active {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-icon-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ap-root .ap-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.ap-root .ap-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.ap-root .ap-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ap-root .ap-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--fg-on-accent);
+  font-weight: 600;
+}
+
+.ap-root .ap-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, #000);
+  border-color: color-mix(in srgb, var(--accent) 88%, #000);
+}
+
+.ap-root .ap-btn-danger {
+  background: var(--st-danger-bg);
+  border-color: color-mix(in srgb, var(--st-danger) 40%, var(--border));
+  color: var(--st-danger);
+}
+
+.ap-root .ap-btn-danger:hover:not(:disabled) {
+  background: var(--st-danger);
+  border-color: var(--st-danger);
+  color: #fff;
+}
+
+.ap-root .ap-btn-subtle {
+  background: var(--bg-canvas);
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+/* 顶栏三大主视图 Tab */
+.ap-root .ap-topic-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.ap-root .ap-topic-tab {
+  height: 26px;
+  padding: 0 11px;
+  border: none;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.ap-root .ap-topic-tab:hover {
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-topic-tab.is-active {
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
+/* 原生缩放胶囊 */
+.ap-root .ap-zoom-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ap-root .ap-zoom-capsule {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.ap-root .ap-zoom-btn {
+  width: 22px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ap-root .ap-zoom-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ap-root .ap-zoom-val {
+  min-width: 44px;
+  height: 24px;
+  padding: 0 4px;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-root .ap-zoom-val.is-custom {
+  color: var(--accent);
+}
+
+.ap-root .ap-zoom-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 138px;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-pop);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ap-root .ap-zoom-menu-head {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 2px;
+}
+
+.ap-root .ap-zoom-opt {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.ap-root .ap-zoom-opt:hover {
+  background: var(--bg-hover);
+}
+
+.ap-root .ap-zoom-opt.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 三主题切换 */
+.ap-root .ap-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.ap-root .ap-theme-opt {
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ap-root .ap-theme-opt.is-active {
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
+/* 贴边无边框窗口三键 */
+.ap-root .ap-win-controls {
+  display: inline-flex;
+  align-items: stretch;
+  height: 100%;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.ap-root .ap-win-btn {
+  width: 38px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.ap-root .ap-win-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-win-btn.is-close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+/* ===== 主体两栏工作区 ===== */
+.ap-root .ap-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+/* 左侧高密度应用监控栏 */
+.ap-root .ap-sidebar {
+  flex: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-rail);
+  border-right: 1px solid var(--border);
+  min-width: 220px;
+  max-width: 520px;
+  overflow: hidden;
+}
+
+.ap-root .ap-sidebar-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+.ap-root .ap-search-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ap-root .ap-search-box {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+}
+
+.ap-root .ap-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--fg-primary);
+  user-select: text;
+}
+
+.ap-root .ap-search-box input::placeholder {
+  color: var(--fg-muted);
+}
+
+.ap-root .ap-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-chip {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ap-root .ap-chip:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-chip.is-active {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
+.ap-root .ap-sidebar-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 纵向 Flex 滚动容器防子卡片被压扁裁切 */
+.ap-root .ap-sidebar-list > *,
+.ap-root .ap-scroll-col > * {
+  flex-shrink: 0;
+}
+
+.ap-root .ap-scroll-col {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.ap-root .ap-app-card {
+  position: relative;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+}
+
+.ap-root .ap-app-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--st-muted);
+}
+
+.ap-root .ap-app-card.st-running::before {
+  background: var(--st-ok);
+}
+
+.ap-root .ap-app-card.st-embedded::before {
+  background: var(--accent);
+}
+
+.ap-root .ap-app-card.st-warn::before {
+  background: var(--st-warn);
+}
+
+.ap-root .ap-app-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.ap-root .ap-app-card.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-card));
+}
+
+.ap-root .ap-app-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-root .ap-app-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.ap-root .ap-app-icon img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.ap-root .ap-app-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ap-root .ap-app-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ap-root .ap-app-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-root .ap-app-sub {
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-root .ap-app-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--st-muted-bg);
+  color: var(--st-muted);
+}
+
+.ap-root .ap-badge.is-ok {
+  background: var(--st-ok-bg);
+  color: var(--st-ok);
+}
+
+.ap-root .ap-badge.is-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ap-root .ap-badge.is-info {
+  background: var(--st-info-bg);
+  color: var(--st-info);
+}
+
+.ap-root .ap-badge.is-warn {
+  background: var(--st-warn-bg);
+  color: var(--st-warn);
+}
+
+.ap-root .ap-badge.is-danger {
+  background: var(--st-danger-bg);
+  color: var(--st-danger);
+}
+
+.ap-root .ap-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.ap-root .ap-app-card:hover .ap-card-actions,
+.ap-root .ap-app-card.is-selected .ap-card-actions,
+.ap-root .ap-card-actions:focus-within {
+  opacity: 1;
+}
+
+/* 可拖拽侧栏分割条 */
+.ap-root .ap-resizer {
+  width: 5px;
+  flex: none;
+  cursor: col-resize;
+  background: transparent;
+  margin-left: -2px;
+  margin-right: -3px;
+  position: relative;
+  z-index: 10;
+}
+
+.ap-root .ap-resizer:hover,
+.ap-root .ap-resizer.is-dragging {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* 右侧工作区主容器 */
+.ap-root .ap-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+/* 浮卡容器 */
+.ap-root .ap-card {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  padding: 16px 18px;
+}
+
+.ap-root .ap-empty-hero {
+  margin: auto;
+  max-width: 560px;
+  padding: 28px 30px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.ap-root .ap-empty-hero h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.ap-root .ap-empty-hero p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg-secondary);
+  line-height: 1.65;
+}
+
+.ap-root .ap-feature-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  text-align: left;
+  margin-top: 4px;
+}
+
+.ap-root .ap-feature-item {
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ap-root .ap-feature-item strong {
+  font-size: 12px;
+}
+
+.ap-root .ap-feature-item span {
+  font-size: 11px;
+  color: var(--fg-secondary);
+  line-height: 1.45;
+}
+
+/* 底部 28px 状态汇总条 */
+.ap-root .ap-statusbar {
+  height: 28px;
+  flex: none;
+  padding: 0 12px;
+  background: var(--bg-statusbar);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ap-root .ap-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 4px;
+  background: var(--st-muted);
+}
+
+.ap-root .ap-dot.is-ok {
+  background: var(--st-ok);
+}
+
+.ap-root .ap-dot.is-accent {
+  background: var(--accent);
+}
+
+.ap-root .ap-dot.is-warn {
+  background: var(--st-warn);
+}
+
+/* 模态弹窗 */
+.ap-root .ap-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 100;
+}
+
+.ap-root .ap-modal {
+  width: 100%;
+  max-width: 620px;
+  max-height: 84vh;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ap-root .ap-modal-head {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ap-root .ap-modal-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.ap-root .ap-modal-body {
+  padding: 15px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ap-root .ap-modal-body > * {
+  flex-shrink: 0;
+}
+
+.ap-root .ap-modal-foot {
+  padding: 11px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ap-root .ap-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ap-root .ap-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-input,
+.ap-root .ap-select,
+.ap-root .ap-textarea {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  user-select: text;
+}
+
+.ap-root .ap-input:focus,
+.ap-root .ap-select:focus,
+.ap-root .ap-textarea:focus {
+  border-color: var(--accent);
+}
+
+.ap-root .ap-textarea {
+  min-height: 70px;
+  resize: vertical;
+  font-variant-ligatures: none;
+}
+
+.ap-root .ap-toast {
+  position: fixed;
+  bottom: 40px;
+  right: 18px;
+  z-index: 140;
+  max-width: 420px;
+  padding: 9px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-pop);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ap-root .ap-toast.is-error {
+  border-color: color-mix(in srgb, var(--st-danger) 50%, var(--border));
+  color: var(--st-danger);
+}
+
+.ap-root .ap-toast.is-ok {
+  border-color: color-mix(in srgb, var(--st-ok) 45%, var(--border));
+  color: var(--st-ok);
+}
+
+/* 130% 原生缩放与窄宽屏防挤压保护 */
+@media (max-width: 1120px) {
+  .ap-root .ap-brand-text {
+    display: none;
+  }
+  .ap-root .ap-btn-hide-narrow {
+    display: none;
+  }
+}
+
+@media (max-width: 920px) {
+  .ap-root .ap-active-crumb,
+  .ap-root .ap-crumb-sep {
+    display: none;
+  }
+  .ap-root .ap-zoom-wrap {
+    display: none;
+  }
+}
