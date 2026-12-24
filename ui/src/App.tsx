@@ -6,6 +6,7 @@ import { EditAppModal } from './components/EditAppModal';
 import { EmbeddedMcpHostView } from './components/EmbeddedMcpHostView';
 import { IconPlus } from './components/Icons';
 import { McpGuideModal } from './components/McpGuideModal';
+import { OverviewView } from './components/OverviewView';
 import { ProcessMonitorView } from './components/ProcessMonitorView';
 import { SettingsModal } from './components/SettingsModal';
 import { StatusBar } from './components/StatusBar';
@@ -558,17 +559,29 @@ export const App: React.FC<AppProps> = ({
           )}
 
           {prefs.activeView === 'overview' && (
-            <section className="ap-empty-hero">
-              <h2>应用总览与工作集</h2>
-              <p>分组卡片网格仪表盘、场景工作集批量启停与 Ctrl+K 秒搜将在步骤 5 完整落地。</p>
-              <button
-                type="button"
-                className="ap-btn"
-                onClick={() => updatePrefs({ activeView: 'workbench' })}
-              >
-                返回应用工作台
-              </button>
-            </section>
+            <OverviewView
+              apps={registry.apps}
+              workSets={registry.workSets}
+              runtime={runtime}
+              runtimeByApp={runtimeByApp}
+              embeddedAppIds={embeddedAppIdSet}
+              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onLaunchApp={(id) => {
+                void transport
+                  .launchApp(id, null)
+                  .then((inst) => {
+                    showToast(`已启动 (PID ${inst.pid})`, 'ok');
+                    refreshRuntimeSafe();
+                  })
+                  .catch((e) =>
+                    showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                  );
+              }}
+              onFocusApp={(id) => void handleFocusApp(id)}
+              onGracefulCloseApp={(id) => void handleGracefulCloseApp(id)}
+              onTogglePin={(id) => void handleTogglePin(id)}
+              onOpenAddModal={() => setAddModalOpen(true)}
+            />
           )}
         </main>
       </div>
