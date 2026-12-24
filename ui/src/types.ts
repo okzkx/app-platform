@@ -106,6 +106,16 @@ export interface WorkSet {
   staggerMs: number;
 }
 
+export interface WorkSetLaunchResult {
+  workSetId: string;
+  workSetName: string;
+  launchedIds: string[];
+  embeddedReadyIds: string[];
+  skippedRunningIds: string[];
+  errors: string[];
+  message: string;
+}
+
 export interface AppRegistryData {
   schemaVersion: number;
   apps: AppEntry[];

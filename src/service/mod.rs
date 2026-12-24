@@ -21,7 +21,7 @@ use crate::launcher::{
 };
 use crate::mcp_host::{McpEmbeddedSessionDto, McpHostManager, McpSessionSummaryDto};
 use crate::model::{
-    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate,
+    AppEntry, AppKind, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate,
     ExitProcessPolicy, FreshnessInfo, LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot,
     WorkSet,
 };
@@ -33,6 +33,18 @@ use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
     path_compare_key,
 };
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkSetLaunchResult {
+    pub work_set_id: String,
+    pub work_set_name: String,
+    pub launched_ids: Vec<String>,
+    pub embedded_ready_ids: Vec<String>,
+    pub skipped_running_ids: Vec<String>,
+    pub errors: Vec<String>,
+    pub message: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -703,6 +715,93 @@ impl AppPlatformService {
         self.store.load_registry()
     }
 
+    /// 按工作集配置错峰顺序批量启动：已运行的应用自动跳过，MCP 应用自动预热，普通与源码 EXE 间隔 `stagger_ms` 启动。
+    pub fn launch_work_set(&self, work_set_id: &str) -> Result<WorkSetLaunchResult> {
+        let reg = self.store.load_registry()?;
+        let ws = reg
+            .work_sets
+            .iter()
+            .find(|w| w.id == work_set_id)
+            .cloned()
+            .with_context(|| format!("未找到工作集：{work_set_id}"))?;
+
+        let runtime = self.refresh_runtime_now().unwrap_or_else(|_| self.get_runtime_snapshot());
+        let running_set: HashSet<String> = runtime
+            .apps
+            .iter()
+            .filter(|a| a.instance_count > 0)
+            .map(|a| a.app_id.clone())
+            .collect();
+
+        let stagger = Duration::from_millis(ws.stagger_ms.min(5000));
+        let mut launched_ids = Vec::new();
+        let mut embedded_ready_ids = Vec::new();
+        let mut skipped_running_ids = Vec::new();
+        let mut errors = Vec::new();
+
+        let total = ws.app_ids.len();
+        for (idx, app_id) in ws.app_ids.iter().enumerate() {
+            let Some(app) = reg.apps.iter().find(|a| a.id == *app_id) else {
+                errors.push(format!("应用 {app_id} 已不在清册中"));
+                continue;
+            };
+            if running_set.contains(app_id) {
+                skipped_running_ids.push(app_id.clone());
+                continue;
+            }
+            if app.kind == AppKind::TauriMcp {
+                match self.mcp_ensure_started(app_id) {
+                    Ok(_) => embedded_ready_ids.push(app_id.clone()),
+                    Err(e) => errors.push(format!("{}：{e}", app.name)),
+                }
+            } else {
+                match self.launch_app(app_id, None) {
+                    Ok(_) => launched_ids.push(app_id.clone()),
+                    Err(e) => errors.push(format!("{}：{e}", app.name)),
+                }
+            }
+            if idx + 1 < total && !stagger.is_zero() {
+                thread::sleep(stagger);
+            }
+        }
+
+        let _ = self.refresh_runtime_now();
+        let message = format!(
+            "工作集「{}」执行完成：启动 {}、内嵌就绪 {}、跳过已运行 {}{}",
+            ws.name,
+            launched_ids.len(),
+            embedded_ready_ids.len(),
+            skipped_running_ids.len(),
+            if errors.is_empty() {
+                String::new()
+            } else {
+                format!("、失败 {}", errors.len())
+            }
+        );
+
+        Ok(WorkSetLaunchResult {
+            work_set_id: ws.id,
+            work_set_name: ws.name,
+            launched_ids,
+            embedded_ready_ids,
+            skipped_running_ids,
+            errors,
+            message,
+        })
+    }
+
+    /// 按工作集批量温和关闭（仅发 `WM_CLOSE`，绝不默认强杀以防丢失未保存内容）。
+    pub fn graceful_close_work_set(&self, work_set_id: &str) -> Result<Vec<ProcessActionResult>> {
+        let reg = self.store.load_registry()?;
+        let ws = reg
+            .work_sets
+            .iter()
+            .find(|w| w.id == work_set_id)
+            .cloned()
+            .with_context(|| format!("未找到工作集：{work_set_id}"))?;
+        self.graceful_close_batch(&ws.app_ids)
+    }
+
     /// 启动受管应用（支持指定启动方案并刷新 `last_launched_at`）。
     pub fn launch_app(
         &self,
@@ -990,5 +1089,41 @@ mod tests {
             .kill_app_process_tree(&added.app.id, Some(std::process::id()))
             .unwrap_err();
         assert!(err.to_string().contains("安全拦截"));
+    }
+
+    #[test]
+    fn work_set_crud_staggered_launch_and_graceful_close() {
+        let state_tmp = TempDir::new().unwrap();
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let cmd_exe = std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
+        let added = svc.add_app_from_path(&cmd_exe, Some("CmdTest".to_string()), None).unwrap();
+        let app_id = added.app.id;
+
+        let reg = svc
+            .upsert_work_set(WorkSet {
+                id: "ws_dev".to_string(),
+                name: "研发联调".to_string(),
+                description: "测试工作集".to_string(),
+                app_ids: vec![app_id.clone(), "missing_id".to_string()],
+                stagger_ms: 50,
+            })
+            .unwrap();
+        assert_eq!(reg.work_sets.len(), 1);
+
+        let res = svc.launch_work_set("ws_dev").unwrap();
+        assert_eq!(res.work_set_id, "ws_dev");
+        assert_eq!(res.errors.len(), 1);
+        assert!(res.launched_ids.contains(&app_id) || res.skipped_running_ids.contains(&app_id));
+
+        let closed = svc.graceful_close_work_set("ws_dev").unwrap();
+        assert_eq!(closed.len(), 2);
+
+        let after = svc.remove_work_set("ws_dev").unwrap();
+        assert!(after.work_sets.is_empty());
     }
 }

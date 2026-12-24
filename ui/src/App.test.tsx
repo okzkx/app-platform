@@ -266,6 +266,24 @@ function createMockHarness(initialZoom = 1.3) {
     mcpCallTool: vi.fn(async () => ({ structuredContent: { data: {} } })),
     mcpReadResource: vi.fn(async () => ({ contents: [] })),
     mcpListSessions: vi.fn(async () => []),
+    upsertWorkSet: vi.fn(async (ws) => {
+      registry = { ...registry, workSets: [...registry.workSets.filter((w) => w.id !== ws.id), ws] };
+      return structuredClone(registry);
+    }),
+    removeWorkSet: vi.fn(async (id: string) => {
+      registry = { ...registry, workSets: registry.workSets.filter((w) => w.id !== id) };
+      return structuredClone(registry);
+    }),
+    launchWorkSet: vi.fn(async (id: string) => ({
+      workSetId: id,
+      workSetName: '研发联调',
+      launchedIds: ['app_bevy'],
+      embeddedReadyIds: [],
+      skippedRunningIds: [],
+      errors: [],
+      message: '工作集已启动',
+    })),
+    gracefulCloseWorkSet: vi.fn(async () => []),
     subscribeRuntimeSnapshot: vi.fn(() => () => {}),
     subscribeLogLines: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),

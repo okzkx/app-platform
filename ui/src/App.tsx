@@ -11,6 +11,7 @@ import { ProcessMonitorView } from './components/ProcessMonitorView';
 import { SettingsModal } from './components/SettingsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
+import { WorkSetModal } from './components/WorkSetModal';
 import { defaultHostBridge } from './host/tauriHostBridge';
 import type { HostBridge } from './host/types';
 import { defaultTransport, type AppPlatformTransport } from './transport';
@@ -61,6 +62,11 @@ export const App: React.FC<AppProps> = ({
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [workSetModalState, setWorkSetModalState] = useState<{ open: boolean; editing: import('./types').WorkSet | null }>({
+    open: false,
+    editing: null,
+  });
+  const [busyWorkSetId, setBusyWorkSetId] = useState<string | null>(null);
   const [embeddedAppIds, setEmbeddedAppIds] = useState<string[]>([]);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
@@ -341,6 +347,45 @@ export const App: React.FC<AppProps> = ({
     }
   };
 
+  const handleSaveWorkSet = async (ws: import('./types').WorkSet) => {
+    const next = await transport.upsertWorkSet(ws);
+    setRegistry(next);
+    showToast(`已保存工作集「${ws.name}」`, 'ok');
+  };
+
+  const handleDeleteWorkSet = async (workSetId: string) => {
+    const next = await transport.removeWorkSet(workSetId);
+    setRegistry(next);
+    showToast('已删除场景工作集', 'info');
+  };
+
+  const handleLaunchWorkSet = async (workSetId: string) => {
+    setBusyWorkSetId(workSetId);
+    try {
+      const res = await transport.launchWorkSet(workSetId);
+      showToast(res.message, res.errors.length > 0 ? 'info' : 'ok');
+      refreshRuntimeSafe();
+    } catch (e) {
+      showToast(`工作集启动失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setBusyWorkSetId(null);
+    }
+  };
+
+  const handleCloseWorkSet = async (workSetId: string) => {
+    setBusyWorkSetId(workSetId);
+    try {
+      const results = await transport.gracefulCloseWorkSet(workSetId);
+      const okCount = results.filter((r) => r.ok).length;
+      showToast(`工作集批量温和关闭完成：${okCount}/${results.length} 项已退出`, 'ok');
+      refreshRuntimeSafe();
+    } catch (e) {
+      showToast(`工作集批量关闭失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setBusyWorkSetId(null);
+    }
+  };
+
   return (
     <div className="ap-root" data-theme={prefs.theme}>
       <TopBar
@@ -581,6 +626,11 @@ export const App: React.FC<AppProps> = ({
               onGracefulCloseApp={(id) => void handleGracefulCloseApp(id)}
               onTogglePin={(id) => void handleTogglePin(id)}
               onOpenAddModal={() => setAddModalOpen(true)}
+              onCreateWorkSet={() => setWorkSetModalState({ open: true, editing: null })}
+              onEditWorkSet={(ws) => setWorkSetModalState({ open: true, editing: ws })}
+              onLaunchWorkSet={(id) => void handleLaunchWorkSet(id)}
+              onCloseWorkSet={(id) => void handleCloseWorkSet(id)}
+              busyWorkSetId={busyWorkSetId}
             />
           )}
         </main>
@@ -636,6 +686,16 @@ export const App: React.FC<AppProps> = ({
           app={activeApp}
           onRedetect={() => handleRedetect(activeApp.id)}
           onClose={() => setMcpGuideOpen(false)}
+        />
+      )}
+
+      {workSetModalState.open && (
+        <WorkSetModal
+          initial={workSetModalState.editing}
+          apps={registry.apps}
+          onSave={handleSaveWorkSet}
+          onDelete={handleDeleteWorkSet}
+          onClose={() => setWorkSetModalState({ open: false, editing: null })}
         />
       )}
 

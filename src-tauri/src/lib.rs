@@ -141,6 +141,10 @@ pub fn run(opts: CliOptions) {
             commands::mcp_call_tool,
             commands::mcp_read_resource,
             commands::mcp_list_sessions,
+            commands::workset_upsert,
+            commands::workset_remove,
+            commands::workset_launch,
+            commands::workset_graceful_close,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
