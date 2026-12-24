@@ -5,9 +5,9 @@ use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
 use app_platform::mcp_host::{McpEmbeddedSessionDto, McpSessionSummaryDto};
 use app_platform::model::{
     AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
-    LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot,
+    LaunchProfile, ProcessActionResult, RuntimeOverviewSnapshot, WorkSet,
 };
-use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload};
+use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload, WorkSetLaunchResult};
 use tauri::State;
 
 use crate::AppState;
@@ -397,4 +397,50 @@ pub async fn mcp_read_resource(
 #[tauri::command]
 pub fn mcp_list_sessions(state: State<'_, AppState>) -> Vec<McpSessionSummaryDto> {
     state.service.mcp_list_sessions()
+}
+
+#[tauri::command]
+pub fn workset_upsert(
+    state: State<'_, AppState>,
+    work_set: WorkSet,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .upsert_work_set(work_set)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn workset_remove(
+    state: State<'_, AppState>,
+    work_set_id: String,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .remove_work_set(&work_set_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn workset_launch(
+    state: State<'_, AppState>,
+    work_set_id: String,
+) -> Result<WorkSetLaunchResult, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.launch_work_set(&work_set_id))
+        .await
+        .map_err(|e| format!("工作集批量启动任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn workset_graceful_close(
+    state: State<'_, AppState>,
+    work_set_id: String,
+) -> Result<Vec<ProcessActionResult>, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.graceful_close_work_set(&work_set_id))
+        .await
+        .map_err(|e| format!("工作集批量温和关闭任务异常：{e}"))?
+        .map_err(|e| e.to_string())
 }

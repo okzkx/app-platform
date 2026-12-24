@@ -6,12 +6,17 @@ import { EditAppModal } from './components/EditAppModal';
 import { EmbeddedMcpHostView } from './components/EmbeddedMcpHostView';
 import { IconPlus } from './components/Icons';
 import { McpGuideModal } from './components/McpGuideModal';
+import { OverviewView } from './components/OverviewView';
+import { PaletteModal } from './components/PaletteModal';
 import { ProcessMonitorView } from './components/ProcessMonitorView';
 import { SettingsModal } from './components/SettingsModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
+import { WorkSetModal } from './components/WorkSetModal';
 import { defaultHostBridge } from './host/tauriHostBridge';
 import type { HostBridge } from './host/types';
+import { navEntryEquals, type NavEntry } from './shortcuts';
 import { defaultTransport, type AppPlatformTransport } from './transport';
 import {
   DEFAULT_PREFERENCES,
@@ -59,7 +64,19 @@ export const App: React.FC<AppProps> = ({
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [navHistory, setNavHistory] = useState<{ stack: NavEntry[]; cursor: number }>({
+    stack: [],
+    cursor: -1,
+  });
+  const navSkipRecordRef = useRef(false);
+  const [workSetModalState, setWorkSetModalState] = useState<{ open: boolean; editing: import('./types').WorkSet | null }>({
+    open: false,
+    editing: null,
+  });
+  const [busyWorkSetId, setBusyWorkSetId] = useState<string | null>(null);
   const [embeddedAppIds, setEmbeddedAppIds] = useState<string[]>([]);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
@@ -175,9 +192,77 @@ export const App: React.FC<AppProps> = ({
     [transport],
   );
 
-  // 原生缩放与基础工作台快捷键（Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+滚轮 / Ctrl+B）
+  // 记录最近访问的应用与视图导航历史栈（供 Alt+← / Alt+→ 与顶栏按钮往返）
+  useEffect(() => {
+    if (!prefsLoaded) return;
+    const entry: NavEntry = {
+      view: prefs.activeView,
+      appId: prefs.selectedAppId ?? null,
+    };
+    if (navSkipRecordRef.current) {
+      navSkipRecordRef.current = false;
+      return;
+    }
+    setNavHistory((prev) => {
+      if (prev.cursor >= 0 && navEntryEquals(prev.stack[prev.cursor], entry)) {
+        return prev;
+      }
+      const nextStack = [...prev.stack.slice(0, prev.cursor + 1), entry].slice(-40);
+      return { stack: nextStack, cursor: nextStack.length - 1 };
+    });
+  }, [prefsLoaded, prefs.activeView, prefs.selectedAppId]);
+
+  const canGoBack = navHistory.cursor > 0;
+  const canGoForward = navHistory.cursor >= 0 && navHistory.cursor < navHistory.stack.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.cursor <= 0) return prev;
+      const nextCursor = prev.cursor - 1;
+      const target = prev.stack[nextCursor];
+      if (target) {
+        navSkipRecordRef.current = true;
+        updatePrefs({ activeView: target.view, selectedAppId: target.appId });
+      }
+      return { ...prev, cursor: nextCursor };
+    });
+  }, [updatePrefs]);
+
+  const handleGoForward = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.cursor < 0 || prev.cursor >= prev.stack.length - 1) return prev;
+      const nextCursor = prev.cursor + 1;
+      const target = prev.stack[nextCursor];
+      if (target) {
+        navSkipRecordRef.current = true;
+        updatePrefs({ activeView: target.view, selectedAppId: target.appId });
+      }
+      return { ...prev, cursor: nextCursor };
+    });
+  }, [updatePrefs]);
+
+  // 统一快捷键分发（唯一真源定义见 ui/src/shortcuts.ts）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+      }
+      // Alt+← / Alt+→ 历史前进与后退
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleGoBack();
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleGoForward();
+          return;
+        }
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key;
       if (hostBridge.canZoomUi && !addModalOpen) {
@@ -197,9 +282,34 @@ export const App: React.FC<AppProps> = ({
           return;
         }
       }
+      if (key === '1') {
+        e.preventDefault();
+        updatePrefs({ activeView: 'workbench' });
+        return;
+      }
+      if (key === '2') {
+        e.preventDefault();
+        updatePrefs({ activeView: 'processes' });
+        return;
+      }
+      if (key === '3') {
+        e.preventDefault();
+        updatePrefs({ activeView: 'overview' });
+        return;
+      }
       if (key.toLowerCase() === 'b') {
         e.preventDefault();
         updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed });
+        return;
+      }
+      if (key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (key === '/') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
       }
     };
 
@@ -217,7 +327,16 @@ export const App: React.FC<AppProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [hostBridge.canZoomUi, addModalOpen, prefs.uiZoom, prefs.sidebarCollapsed, updatePrefs]);
+  }, [
+    hostBridge.canZoomUi,
+    addModalOpen,
+    shortcutsOpen,
+    prefs.uiZoom,
+    prefs.sidebarCollapsed,
+    updatePrefs,
+    handleGoBack,
+    handleGoForward,
+  ]);
 
   const activeApp = useMemo(() => {
     if (registry.apps.length === 0) return null;
@@ -340,6 +459,45 @@ export const App: React.FC<AppProps> = ({
     }
   };
 
+  const handleSaveWorkSet = async (ws: import('./types').WorkSet) => {
+    const next = await transport.upsertWorkSet(ws);
+    setRegistry(next);
+    showToast(`已保存工作集「${ws.name}」`, 'ok');
+  };
+
+  const handleDeleteWorkSet = async (workSetId: string) => {
+    const next = await transport.removeWorkSet(workSetId);
+    setRegistry(next);
+    showToast('已删除场景工作集', 'info');
+  };
+
+  const handleLaunchWorkSet = async (workSetId: string) => {
+    setBusyWorkSetId(workSetId);
+    try {
+      const res = await transport.launchWorkSet(workSetId);
+      showToast(res.message, res.errors.length > 0 ? 'info' : 'ok');
+      refreshRuntimeSafe();
+    } catch (e) {
+      showToast(`工作集启动失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setBusyWorkSetId(null);
+    }
+  };
+
+  const handleCloseWorkSet = async (workSetId: string) => {
+    setBusyWorkSetId(workSetId);
+    try {
+      const results = await transport.gracefulCloseWorkSet(workSetId);
+      const okCount = results.filter((r) => r.ok).length;
+      showToast(`工作集批量温和关闭完成：${okCount}/${results.length} 项已退出`, 'ok');
+      refreshRuntimeSafe();
+    } catch (e) {
+      showToast(`工作集批量关闭失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setBusyWorkSetId(null);
+    }
+  };
+
   return (
     <div className="ap-root" data-theme={prefs.theme}>
       <TopBar
@@ -352,6 +510,10 @@ export const App: React.FC<AppProps> = ({
         showWindowControls={hostBridge.canControlWindow}
         windowMaximized={windowMaximized}
         canZoomUi={hostBridge.canZoomUi}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
         onToggleSidebar={() => updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
         onSelectView={(v: MainView) => updatePrefs({ activeView: v })}
         onChangeTheme={(theme: ThemeId) => updatePrefs({ theme })}
@@ -361,6 +523,7 @@ export const App: React.FC<AppProps> = ({
           void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
         }}
         onOpenAddModal={() => setAddModalOpen(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onMinimizeWindow={() => void hostBridge.minimizeWindow()}
         onToggleMaximizeWindow={() =>
@@ -558,17 +721,34 @@ export const App: React.FC<AppProps> = ({
           )}
 
           {prefs.activeView === 'overview' && (
-            <section className="ap-empty-hero">
-              <h2>应用总览与工作集</h2>
-              <p>分组卡片网格仪表盘、场景工作集批量启停与 Ctrl+K 秒搜将在步骤 5 完整落地。</p>
-              <button
-                type="button"
-                className="ap-btn"
-                onClick={() => updatePrefs({ activeView: 'workbench' })}
-              >
-                返回应用工作台
-              </button>
-            </section>
+            <OverviewView
+              apps={registry.apps}
+              workSets={registry.workSets}
+              runtime={runtime}
+              runtimeByApp={runtimeByApp}
+              embeddedAppIds={embeddedAppIdSet}
+              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onLaunchApp={(id) => {
+                void transport
+                  .launchApp(id, null)
+                  .then((inst) => {
+                    showToast(`已启动 (PID ${inst.pid})`, 'ok');
+                    refreshRuntimeSafe();
+                  })
+                  .catch((e) =>
+                    showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                  );
+              }}
+              onFocusApp={(id) => void handleFocusApp(id)}
+              onGracefulCloseApp={(id) => void handleGracefulCloseApp(id)}
+              onTogglePin={(id) => void handleTogglePin(id)}
+              onOpenAddModal={() => setAddModalOpen(true)}
+              onCreateWorkSet={() => setWorkSetModalState({ open: true, editing: null })}
+              onEditWorkSet={(ws) => setWorkSetModalState({ open: true, editing: ws })}
+              onLaunchWorkSet={(id) => void handleLaunchWorkSet(id)}
+              onCloseWorkSet={(id) => void handleCloseWorkSet(id)}
+              busyWorkSetId={busyWorkSetId}
+            />
           )}
         </main>
       </div>
@@ -625,6 +805,92 @@ export const App: React.FC<AppProps> = ({
           onClose={() => setMcpGuideOpen(false)}
         />
       )}
+
+      {workSetModalState.open && (
+        <WorkSetModal
+          initial={workSetModalState.editing}
+          apps={registry.apps}
+          onSave={handleSaveWorkSet}
+          onDelete={handleDeleteWorkSet}
+          onClose={() => setWorkSetModalState({ open: false, editing: null })}
+        />
+      )}
+
+      {paletteOpen && (
+        <PaletteModal
+          apps={registry.apps}
+          workSets={registry.workSets}
+          runtimeByApp={runtimeByApp}
+          embeddedAppIds={embeddedAppIdSet}
+          onClose={() => setPaletteOpen(false)}
+          onExecute={(item) => {
+            if (item.kind === 'app' && item.app) {
+              const app = item.app;
+              const rt = runtimeByApp[app.id];
+              const isRunning = Boolean(rt && rt.instanceCount > 0);
+              updatePrefs({ selectedAppId: app.id, activeView: 'workbench' });
+              if (app.kind === 'tauri_mcp') {
+                return;
+              }
+              if (isRunning) {
+                void handleFocusApp(app.id);
+              } else {
+                void transport
+                  .launchApp(app.id, null)
+                  .then((inst) => {
+                    showToast(`已启动「${app.name}」(PID ${inst.pid})`, 'ok');
+                    refreshRuntimeSafe();
+                  })
+                  .catch((e) =>
+                    showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                  );
+              }
+              return;
+            }
+            if (item.kind === 'workset' && item.workSet) {
+              void handleLaunchWorkSet(item.workSet.id);
+              return;
+            }
+            switch (item.commandId) {
+              case 'view:workbench':
+                updatePrefs({ activeView: 'workbench' });
+                break;
+              case 'view:processes':
+                updatePrefs({ activeView: 'processes' });
+                break;
+              case 'view:overview':
+                updatePrefs({ activeView: 'overview' });
+                break;
+              case 'theme:light':
+                updatePrefs({ theme: 'light' });
+                break;
+              case 'theme:dark':
+                updatePrefs({ theme: 'dark' });
+                break;
+              case 'theme:warm_beige':
+                updatePrefs({ theme: 'warm_beige' });
+                break;
+              case 'action:add':
+                setAddModalOpen(true);
+                break;
+              case 'action:settings':
+                setSettingsOpen(true);
+                break;
+              case 'action:shortcuts':
+                setShortcutsOpen(true);
+                break;
+              case 'action:refresh':
+                void loadBootstrap();
+                refreshRuntimeSafe();
+                break;
+              default:
+                break;
+            }
+          }}
+        />
+      )}
+
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
 
       {toast && (
         <div
