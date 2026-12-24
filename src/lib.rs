@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod detector;
+pub mod launcher;
 pub mod logging;
 pub mod model;
 pub mod service;

@@ -8,7 +8,15 @@ import {
   type AppRegistryData,
   type BatchAddResult,
   type BootstrapPayload,
+  type BuildConfig,
+  type BuildJobSnapshot,
   type DetectedAppCandidate,
+  type FreshnessInfo,
+  type LaunchProfile,
+  type LaunchedInstance,
+  type LogLineEvent,
+  type LogSnapshot,
+  type SourceTargetInfo,
 } from './types';
 
 function isTauriRuntime(): boolean {
@@ -39,6 +47,22 @@ export interface AppPlatformTransport {
   getPreferences(): Promise<AppPreferences>;
   savePreferences(prefs: AppPreferences): Promise<AppPreferences>;
   openInExplorer(path: string): Promise<void>;
+  launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance>;
+  getAppLogs(appId: string, sinceSeq?: number | null, limit?: number | null): Promise<LogSnapshot>;
+  clearAppLogs(appId: string): Promise<void>;
+  saveLaunchProfile(
+    appId: string,
+    profile: LaunchProfile,
+    setActive: boolean,
+  ): Promise<AppRegistryData>;
+  deleteLaunchProfile(appId: string, profileId: string): Promise<AppRegistryData>;
+  setActiveProfile(appId: string, profileId: string): Promise<AppRegistryData>;
+  discoverAppTargets(appId: string): Promise<SourceTargetInfo[]>;
+  checkAppFreshness(appId: string): Promise<FreshnessInfo>;
+  startBuild(appId: string, overrideCfg?: BuildConfig | null): Promise<BuildJobSnapshot>;
+  cancelBuild(appId: string): Promise<BuildJobSnapshot>;
+  getBuildStatus(appId: string): Promise<BuildJobSnapshot>;
+  subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
 }
 
@@ -104,6 +128,69 @@ class TauriAppTransport implements AppPlatformTransport {
 
   openInExplorer(path: string): Promise<void> {
     return invoke<void>('app_open_in_explorer', { path });
+  }
+
+  launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance> {
+    return invoke<LaunchedInstance>('app_launch', { appId, profileId: profileId ?? null });
+  }
+
+  getAppLogs(
+    appId: string,
+    sinceSeq?: number | null,
+    limit?: number | null,
+  ): Promise<LogSnapshot> {
+    return invoke<LogSnapshot>('app_get_logs', {
+      appId,
+      sinceSeq: sinceSeq ?? null,
+      limit: limit ?? null,
+    });
+  }
+
+  clearAppLogs(appId: string): Promise<void> {
+    return invoke<void>('app_clear_logs', { appId });
+  }
+
+  saveLaunchProfile(
+    appId: string,
+    profile: LaunchProfile,
+    setActive: boolean,
+  ): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('app_save_launch_profile', { appId, profile, setActive });
+  }
+
+  deleteLaunchProfile(appId: string, profileId: string): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('app_delete_launch_profile', { appId, profileId });
+  }
+
+  setActiveProfile(appId: string, profileId: string): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('app_set_active_profile', { appId, profileId });
+  }
+
+  discoverAppTargets(appId: string): Promise<SourceTargetInfo[]> {
+    return invoke<SourceTargetInfo[]>('app_discover_targets', { appId });
+  }
+
+  checkAppFreshness(appId: string): Promise<FreshnessInfo> {
+    return invoke<FreshnessInfo>('app_check_freshness', { appId });
+  }
+
+  startBuild(appId: string, overrideCfg?: BuildConfig | null): Promise<BuildJobSnapshot> {
+    return invoke<BuildJobSnapshot>('app_start_build', {
+      appId,
+      overrideCfg: overrideCfg ?? null,
+    });
+  }
+
+  cancelBuild(appId: string): Promise<BuildJobSnapshot> {
+    return invoke<BuildJobSnapshot>('app_cancel_build', { appId });
+  }
+
+  getBuildStatus(appId: string): Promise<BuildJobSnapshot> {
+    return invoke<BuildJobSnapshot>('app_get_build_status', { appId });
+  }
+
+  subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void {
+    return this.subscribeEvent<LogLineEvent>('ap://log-line', handler);
   }
 
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void {
@@ -246,6 +333,79 @@ class MemoryPreviewTransport implements AppPlatformTransport {
   }
 
   async openInExplorer(): Promise<void> {}
+
+  async launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance> {
+    return {
+      pid: 9999,
+      appId,
+      profileId: profileId ?? 'default',
+      profileName: '预览方案',
+      exePath: 'preview.exe',
+      startedAt: Math.floor(Date.now() / 1000),
+    };
+  }
+
+  async getAppLogs(appId: string): Promise<LogSnapshot> {
+    return { appId, lines: [], totalBuffered: 0, latestSeq: 0 };
+  }
+
+  async clearAppLogs(): Promise<void> {}
+
+  async saveLaunchProfile(
+    appId: string,
+    profile: LaunchProfile,
+    setActive: boolean,
+  ): Promise<AppRegistryData> {
+    const app = this.registry.apps.find((a) => a.id === appId);
+    if (app) {
+      const idx = app.profiles.findIndex((p) => p.id === profile.id);
+      if (idx >= 0) app.profiles[idx] = structuredClone(profile);
+      else app.profiles.push(structuredClone(profile));
+      if (setActive) app.activeProfileId = profile.id;
+    }
+    return structuredClone(this.registry);
+  }
+
+  async deleteLaunchProfile(appId: string, profileId: string): Promise<AppRegistryData> {
+    const app = this.registry.apps.find((a) => a.id === appId);
+    if (app) {
+      app.profiles = app.profiles.filter((p) => p.id !== profileId);
+      if (app.activeProfileId === profileId) {
+        app.activeProfileId = app.profiles[0]?.id ?? null;
+      }
+    }
+    return structuredClone(this.registry);
+  }
+
+  async setActiveProfile(appId: string, profileId: string): Promise<AppRegistryData> {
+    const app = this.registry.apps.find((a) => a.id === appId);
+    if (app) app.activeProfileId = profileId;
+    return structuredClone(this.registry);
+  }
+
+  async discoverAppTargets(): Promise<SourceTargetInfo[]> {
+    return [];
+  }
+
+  async checkAppFreshness(): Promise<FreshnessInfo> {
+    return { exeExists: true, sourceIsNewer: false, hint: '预览模式' };
+  }
+
+  async startBuild(appId: string): Promise<BuildJobSnapshot> {
+    return { appId, state: 'succeeded', commandDisplay: 'preview', message: '预览完成' };
+  }
+
+  async cancelBuild(appId: string): Promise<BuildJobSnapshot> {
+    return { appId, state: 'cancelled', commandDisplay: 'preview', message: '已取消' };
+  }
+
+  async getBuildStatus(appId: string): Promise<BuildJobSnapshot> {
+    return { appId, state: 'idle', commandDisplay: '', message: '' };
+  }
+
+  subscribeLogLines(): () => void {
+    return () => {};
+  }
 
   subscribeEvent(): () => void {
     return () => {};

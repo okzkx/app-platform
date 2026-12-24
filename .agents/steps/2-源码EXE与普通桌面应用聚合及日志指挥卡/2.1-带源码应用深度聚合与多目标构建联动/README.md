@@ -4,14 +4,14 @@ kind: segment
 id: "2.1"
 step: 2
 title: 带源码应用深度聚合与多目标构建联动
-status: planned
-status_label: 待开工
+status: completed
+status_label: 收官
 summary: 增强 Cargo/CMake 等源码工程的可执行目标自动发现（标杆验证 F:\okzkx\bevy -> target\release\ash_renderer.exe），支持多套启动方案配置、源码新鲜度提示与按需一键编译
 ---
 
 # 2.1 带源码应用深度聚合与多目标构建联动
 
-> 状态：**⬜ 待开工（2026-12-24 已立案）** ｜ 上级：[步骤 2：源码 EXE 与普通桌面应用聚合及日志指挥卡](../README.md)
+> 状态：**✅ 收官（2026-12-24 已验收）** ｜ 上级：[步骤 2：源码 EXE 与普通桌面应用聚合及日志指挥卡](../README.md)
 
 ## 计划
 
@@ -31,16 +31,16 @@ summary: 增强 Cargo/CMake 等源码工程的可执行目标自动发现（标�
 
 ## 结果
 
-尚未开工（2026-12-24 已立案）。
+已于 2026-12-24 完成全部 4 个小步骤并通过回归：深化了 Cargo Workspace / CMake / .NET / Electron 多目标发现与源码新鲜度对比，落地多套启动方案、纯 Rust 安全启动器、5000 行环形缓冲日志与按需可取消后台构建器；`cargo test --workspace` 21 项全绿（含 `F:\okzkx\bevy` 真实聚合、新鲜度检测与一键拉起 `ash_renderer.exe` 实测），`cargo clippy` 零警告。
 
 ## 任务与记录
 
 | 编号 | 打算做什么 | 结果 | 记录 |
 |---|---|---|---|
-| 2.1.1 | 深化源码工程多目标发现器（Cargo Workspace / CMake 等），过滤测试与构建脚本产物，精准命中 `F:\okzkx\bevy\target\release\ash_renderer.exe` | 尚未开工 | 待开工 |
-| 2.1.2 | 实现源码应用多套启动方案模型与编辑表单（目标 EXE、参数、工作目录、环境变量）及纯 Rust 安全启动执行器 | 尚未开工 | 待开工 |
-| 2.1.3 | 实现轻量源码新鲜度提示与按需用户触发的后台编译执行器（`CREATE_NO_WINDOW` + 可取消 + 实时输出） | 尚未开工 | 待开工 |
-| 2.1.4 | 补齐真实与临时工程单测，实机验证聚合 `F:\okzkx\bevy` 后一键启动 `ash_renderer.exe` | 尚未开工 | 待开工 |
+| 2.1.1 | 深化源码工程多目标发现器（Cargo Workspace / CMake 等），过滤测试与构建脚本产物，精准命中 `F:\okzkx\bevy\target\release\ash_renderer.exe` | 已完成：扩展 Release/Debug 多目录发现、过滤 `build-script` 与 16 位测试哈希并落地源码新鲜度检测 | `4583249` |
+| 2.1.2 | 实现源码应用多套启动方案模型与编辑表单（目标 EXE、参数、工作目录、环境变量）及纯 Rust 安全启动执行器 | 已完成：落地多方案增删切换、安全启动器、5000 行环形日志缓冲与 `ap://log-line` 事件推送 | `8e03f5f` |
+| 2.1.3 | 实现轻量源码新鲜度提示与按需用户触发的后台编译执行器（`CREATE_NO_WINDOW` + 可取消 + 实时输出） | 已完成：落地防重入后台构建器（Windows 防黑窗 + `taskkill /T /F` 整树取消 + 编译日志流） | `ffeaee6` |
+| 2.1.4 | 补齐真实与临时工程单测，实机验证聚合 `F:\okzkx\bevy` 后一键启动 `ash_renderer.exe` | 已完成：补齐模拟多方案与真实 `F:\okzkx\bevy` 聚合拉起 `ash_renderer.exe` 集成实测，21/21 全绿 | `e1249f3` |
 
 ## 详细材料
 

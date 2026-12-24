@@ -18,4 +18,5 @@ export interface HostBridge extends HostCapabilities {
   isWindowMaximized(): Promise<boolean>;
   subscribeWindowMaximized(cb: (maximized: boolean) => void): () => void;
   subscribeWindowCloseRequested(onClose: () => Promise<boolean> | boolean): () => void;
+  subscribeFileDrop?(cb: (paths: string[]) => void): () => void;
 }

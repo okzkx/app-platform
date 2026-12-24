@@ -1008,6 +1008,127 @@
   color: var(--st-ok);
 }
 
+/* ===== 右侧应用指挥卡与实时环形日志面板 ===== */
+.ap-root .ap-cmd-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ap-root .ap-cmd-wrap > * {
+  flex-shrink: 0;
+}
+
+.ap-root .ap-cmd-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  align-self: flex-start;
+}
+
+.ap-root .ap-profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
+.ap-root .ap-profile-row.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-canvas));
+}
+
+.ap-root .ap-freshness-banner {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.ap-root .ap-freshness-banner.is-stale {
+  border-color: color-mix(in srgb, var(--st-warn) 45%, var(--border));
+  background: var(--st-warn-bg);
+  color: var(--st-warn);
+}
+
+.ap-root .ap-log-box {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 300px;
+}
+
+.ap-root .ap-log-toolbar {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--code-header-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-log-body {
+  height: 340px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  user-select: text;
+}
+
+.ap-root .ap-log-line {
+  display: grid;
+  grid-template-columns: 62px 54px minmax(0, 1fr);
+  gap: 8px;
+  padding: 1px 0;
+  word-break: break-word;
+}
+
+.ap-root .ap-log-ts {
+  color: var(--fg-muted);
+}
+
+.ap-root .ap-log-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-log-line.is-stderr .ap-log-tag,
+.ap-root .ap-log-line.is-stderr .ap-log-text {
+  color: var(--st-danger);
+}
+
+.ap-root .ap-log-line.is-system .ap-log-tag,
+.ap-root .ap-log-line.is-system .ap-log-text {
+  color: var(--accent);
+}
+
 /* 130% 原生缩放与窄宽屏防挤压保护 */
 @media (max-width: 1120px) {
   .ap-root .ap-brand-text {
