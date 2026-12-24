@@ -271,7 +271,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                   <span className={`ap-dot ${frame.session?.alive ? 'is-accent' : 'is-warn'}`} />
                   <strong style={{ fontSize: 12 }}>{frame.appName}</strong>
-                  <span className="ap-badge is-accent">SEP-1865 右侧直显</span>
+                  <span className="ap-pill">SEP-1865 右侧直显</span>
                   {frame.session?.pid && (
                     <span className="ap-mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
                       PID {frame.session.pid}
@@ -281,7 +281,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                   <button
                     type="button"
-                    className="ap-btn ap-btn-sm"
+                    className="ap-btn ap-btn-subtle ap-btn-sm"
                     onClick={() => {
                       setFrames((prev) => ({
                         ...prev,
@@ -296,7 +296,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                   {targetApp && (
                     <button
                       type="button"
-                      className="ap-btn ap-btn-sm"
+                      className="ap-btn ap-btn-subtle ap-btn-sm"
                       onClick={() => void startOrAttach(targetApp, true)}
                       title="重启该应用的本地 MCP 后端进程"
                     >
@@ -305,7 +305,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                   )}
                   <button
                     type="button"
-                    className="ap-btn ap-btn-sm"
+                    className="ap-btn ap-btn-subtle ap-btn-sm"
                     onClick={() =>
                       setLogDrawerAppId((cur) => (cur === id ? null : id))
                     }
@@ -315,7 +315,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                   {targetApp && frame.standaloneExe && (
                     <button
                       type="button"
-                      className="ap-btn ap-btn-sm"
+                      className="ap-btn ap-btn-subtle ap-btn-sm"
                       onClick={() => void handleOpenStandalone(targetApp)}
                       title={`另开原生独立窗口：${frame.standaloneExe}`}
                     >
@@ -325,7 +325,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                   )}
                   <button
                     type="button"
-                    className="ap-btn ap-btn-sm"
+                    className="ap-btn ap-btn-subtle ap-btn-sm"
                     onClick={() => void handleStopAndFree(id, frame.appName)}
                     title="停止 MCP 后台服务并释放此画布内存"
                   >
@@ -334,7 +334,7 @@ export const EmbeddedMcpHostView: React.FC<EmbeddedMcpHostViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    className="ap-btn ap-btn-sm"
+                    className="ap-btn ap-btn-subtle ap-btn-sm"
                     onClick={() => setStripCollapsed(true)}
                     title="收起顶沿控制条，获得 100% 铺满画布"
                   >

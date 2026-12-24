@@ -121,7 +121,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </span>
           </div>
           {onCreateWorkSet && (
-            <button type="button" className="ap-btn ap-btn-sm ap-btn-primary" onClick={onCreateWorkSet}>
+            <button type="button" className="ap-btn ap-btn-sm ap-btn-accent-soft" onClick={onCreateWorkSet}>
               <IconPlus size={11} />
               <span>新建工作集</span>
             </button>
@@ -169,7 +169,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     {onLaunchWorkSet && (
                       <button
                         type="button"
-                        className="ap-btn ap-btn-primary ap-btn-sm"
+                        className="ap-btn ap-btn-accent-soft ap-btn-sm"
                         disabled={isBusy || memberApps.length === 0}
                         onClick={() => onLaunchWorkSet(ws.id)}
                       >
@@ -327,7 +327,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           {isMcp ? (
                             <button
                               type="button"
-                              className="ap-btn ap-btn-primary ap-btn-sm"
+                              className="ap-btn ap-ov-action-btn ap-btn-sm"
                               onClick={() => onSelectApp(app.id)}
                             >
                               <span>{isEmbedded ? '切入右侧画布' : '右侧内嵌打开'}</span>
@@ -336,7 +336,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             <>
                               <button
                                 type="button"
-                                className="ap-btn ap-btn-primary ap-btn-sm"
+                                className="ap-btn ap-ov-action-btn ap-btn-sm"
                                 onClick={() => onFocusApp(app.id)}
                               >
                                 唤出窗口
@@ -352,7 +352,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           ) : (
                             <button
                               type="button"
-                              className="ap-btn ap-btn-primary ap-btn-sm"
+                              className="ap-btn ap-ov-action-btn ap-btn-sm"
                               onClick={() => onLaunchApp(app.id)}
                             >
                               <IconPlay size={10} />
@@ -361,7 +361,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           )}
                           <button
                             type="button"
-                            className="ap-btn ap-btn-sm"
+                            className="ap-btn ap-btn-subtle ap-btn-sm"
                             style={{ marginLeft: 'auto' }}
                             onClick={() => onSelectApp(app.id)}
                           >

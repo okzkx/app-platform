@@ -305,9 +305,12 @@ describe('App workbench shell', () => {
     expect(setUiZoom).toHaveBeenCalledWith(1.3);
     expect(setUiZoom).not.toHaveBeenCalledWith(1.0);
 
-    // 确认顶栏已减负：未在页面顶栏堆放主题单选框或缩放步进按钮
+    // 确认顶栏已减负且遵循 projects-mgr 暖纸轻卡原则：无主题/缩放堆积，无实心深蓝添加按钮
     expect(screen.queryByRole('radiogroup', { name: '主题切换' })).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: '原生界面缩放' })).not.toBeInTheDocument();
+    const topAddBtn = screen.getByRole('button', { name: /添加应用/ });
+    expect(topAddBtn).not.toHaveClass('ap-btn-primary');
+    expect(screen.getByText('监控应用')).toBeInTheDocument();
   });
 
   it('switches themes and zoom inside dedicated SettingsPanel, controls window buttons, and adds an app', async () => {
@@ -318,11 +321,13 @@ describe('App workbench shell', () => {
       expect(screen.getAllByText('bevy (ash_renderer)').length).toBeGreaterThan(0);
     });
 
-    // 打开右侧独立设置面板并切换深色主题与 120% 缩放
+    // 打开右侧独立设置面板并核验 projects-mgr 同源三主题命名、深色切换与 120% 缩放
     fireEvent.click(screen.getByRole('button', { name: '设置面板' }));
     expect(screen.getByRole('dialog', { name: '设置面板' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /暖纸浅色/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /米黄羊皮纸/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('radio', { name: /深色石墨/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /深色模式/ }));
     expect(document.documentElement.dataset.theme).toBe('dark');
 
     fireEvent.click(screen.getByRole('radio', { name: '120%' }));

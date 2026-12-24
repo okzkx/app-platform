@@ -287,6 +287,30 @@
   color: var(--fg-primary);
 }
 
+.ap-root .ap-btn-accent-soft {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ap-root .ap-btn-accent-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+}
+
+.ap-root .ap-ov-action-btn {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-ov-action-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .ap-root .ap-btn-sm {
   height: 25px;
   padding: 0 8px;
@@ -1396,10 +1420,10 @@
 .ap-root .ap-cmd-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
+  gap: 2px;
+  padding: 2px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   align-self: flex-start;
 }
@@ -1590,12 +1614,13 @@
   position: relative;
 }
 
+/* 右侧二级内嵌控制条：1:1 对齐 projects-mgr .pane-steps-bar 通透暖白面配暖纸轻按钮 */
 .ap-root .ap-embed-strip {
-  height: 32px;
+  height: 36px;
   flex: none;
   padding: 0 10px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1765,10 +1790,11 @@
   content: '';
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
+  top: 6px;
+  bottom: 6px;
   width: 3px;
-  background: var(--st-muted);
+  border-radius: 0 3px 3px 0;
+  background: transparent;
 }
 
 .ap-root .ap-ov-app-card.st-running::before {
@@ -2093,15 +2119,44 @@
 }
 
 .ap-root .ap-theme-preview {
-  height: 44px;
-  border-radius: 5px;
+  height: 62px;
+  border-radius: 6px;
   border: 1px solid transparent;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-root .ap-theme-preview-top {
+  height: 14px;
+  padding: 0 5px;
+  border-bottom: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ap-root .ap-theme-preview-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+}
+
+.ap-root .ap-theme-preview-bar {
+  width: 28px;
+  height: 3.5px;
+  border-radius: 99px;
+}
+
+.ap-root .ap-theme-preview-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
 }
 
 .ap-root .ap-theme-preview-rail {
-  width: 30%;
+  width: 28%;
   border-right: 1px solid transparent;
   padding: 5px 4px;
   display: flex;
@@ -2110,14 +2165,14 @@
 }
 
 .ap-root .ap-theme-preview-pill {
-  height: 5px;
-  width: 80%;
+  height: 4px;
+  width: 82%;
   border-radius: 99px;
 }
 
 .ap-root .ap-theme-preview-line {
-  height: 4px;
-  width: 65%;
+  height: 3.5px;
+  width: 64%;
   border-radius: 99px;
 }
 
@@ -2125,21 +2180,23 @@
   flex: 1;
   padding: 5px;
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  align-items: stretch;
 }
 
 .ap-root .ap-theme-preview-card {
-  height: 22px;
-  border-radius: 3px;
+  flex: 1;
+  border-radius: 4px;
   border: 1px solid transparent;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
 }
 
-.ap-root .ap-theme-preview-accent {
-  height: 5px;
-  width: 44%;
+.ap-root .ap-theme-preview-textline {
+  height: 3.5px;
   border-radius: 99px;
-  align-self: flex-end;
 }
 
 .ap-root .ap-theme-card-meta {
@@ -2231,9 +2288,10 @@
 }
 
 .ap-root .ap-zoom-preset-btn.is-active {
-  background: var(--accent);
+  background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--fg-on-accent);
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .ap-root .ap-poll-preset-row {
