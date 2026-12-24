@@ -119,9 +119,9 @@ const STATIC_COMMANDS: Array<{
   },
   {
     commandId: 'action:settings',
-    title: '打开平台设置',
-    subtitle: '配置退出回收策略、托盘常驻、MCP 保活上限与轮询频率',
-    keywords: 'settings prefs tray 设置 托盘 偏好',
+    title: '打开设置面板（主题、缩放与平台偏好）',
+    subtitle: '集中调整暖纸/深色/羊皮纸主题、80%–150% 原生缩放、托盘、轮询与 MCP 保活',
+    keywords: 'settings prefs tray theme zoom 设置 面板 主题 缩放 托盘 偏好',
     badge: '动作',
   },
   {
