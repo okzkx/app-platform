@@ -9,9 +9,14 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::CliOptions;
+use crate::detector::source_exe::{
+    SourceTargetInfo, check_source_freshness, discover_source_targets,
+};
 use crate::detector::{candidate_to_entry, detect_path, scan_parent_directory};
+use crate::launcher::{AppLauncher, LaunchedInstance, LogEventCallback, LogSnapshot};
 use crate::model::{
-    AppEntry, AppPreferences, AppRegistryData, DetectedAppCandidate, WorkSet,
+    AppEntry, AppPreferences, AppRegistryData, DetectedAppCandidate, FreshnessInfo, LaunchProfile,
+    WorkSet,
 };
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
@@ -47,6 +52,7 @@ pub struct BatchAddResult {
 #[derive(Clone)]
 pub struct AppPlatformService {
     store: Arc<RegistryStore>,
+    launcher: AppLauncher,
 }
 
 impl AppPlatformService {
@@ -54,11 +60,20 @@ impl AppPlatformService {
         let store = RegistryStore::open(opts.state_dir.as_deref())?;
         Ok(Self {
             store: Arc::new(store),
+            launcher: AppLauncher::new(),
         })
     }
 
     pub fn store(&self) -> &RegistryStore {
         &self.store
+    }
+
+    pub fn launcher(&self) -> &AppLauncher {
+        &self.launcher
+    }
+
+    pub fn set_log_event_callback(&self, cb: LogEventCallback) {
+        self.launcher.set_event_callback(cb);
     }
 
     pub fn bootstrap(&self) -> Result<BootstrapPayload> {
@@ -270,6 +285,147 @@ impl AppPlatformService {
     pub fn remove_work_set(&self, work_set_id: &str) -> Result<AppRegistryData> {
         self.store.remove_work_set(work_set_id)?;
         self.store.load_registry()
+    }
+
+    /// 启动受管应用（支持指定启动方案并刷新 `last_launched_at`）。
+    pub fn launch_app(
+        &self,
+        app_id: &str,
+        profile_id: Option<&str>,
+    ) -> Result<LaunchedInstance> {
+        let mut reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter_mut()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到要启动的应用：{app_id}"))?;
+        let inst = self.launcher.launch_app(app, profile_id)?;
+        app.last_launched_at = Some(chrono::Utc::now().timestamp());
+        app.last_opened_at = app.last_launched_at;
+        let _ = self.store.save_registry(&reg);
+        Ok(inst)
+    }
+
+    pub fn get_app_logs(
+        &self,
+        app_id: &str,
+        since_seq: Option<u64>,
+        limit: Option<usize>,
+    ) -> LogSnapshot {
+        self.launcher
+            .get_logs(app_id, since_seq, limit.unwrap_or(1000))
+    }
+
+    pub fn clear_app_logs(&self, app_id: &str) {
+        self.launcher.clear_logs(app_id);
+    }
+
+    /// 保存或新增应用的启动方案，并可同步设为当前生效方案。
+    pub fn save_launch_profile(
+        &self,
+        app_id: &str,
+        mut profile: LaunchProfile,
+        set_active: bool,
+    ) -> Result<AppRegistryData> {
+        let mut reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter_mut()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+
+        profile.exe_path = normalize_path_str(&profile.exe_path);
+        if profile.name.trim().is_empty() {
+            profile.name = "自定义方案".to_string();
+        }
+        if profile.id.trim().is_empty() {
+            profile.id = format!(
+                "prof_{}",
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            );
+        }
+
+        if let Some(existing) = app.profiles.iter_mut().find(|p| p.id == profile.id) {
+            *existing = profile.clone();
+        } else {
+            app.profiles.push(profile.clone());
+        }
+        if set_active || app.active_profile_id.is_none() {
+            app.active_profile_id = Some(profile.id.clone());
+            if !profile.exe_path.is_empty() {
+                app.entry_path = profile.exe_path;
+            }
+        }
+        self.store.save_registry(&reg)?;
+        Ok(reg)
+    }
+
+    pub fn delete_launch_profile(
+        &self,
+        app_id: &str,
+        profile_id: &str,
+    ) -> Result<AppRegistryData> {
+        let mut reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter_mut()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        app.profiles.retain(|p| p.id != profile_id);
+        if app.active_profile_id.as_deref() == Some(profile_id) {
+            app.active_profile_id = app.profiles.first().map(|p| p.id.clone());
+        }
+        self.store.save_registry(&reg)?;
+        Ok(reg)
+    }
+
+    pub fn set_active_profile(
+        &self,
+        app_id: &str,
+        profile_id: &str,
+    ) -> Result<AppRegistryData> {
+        let mut reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .iter_mut()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        let found = app
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .with_context(|| format!("未找到启动方案：{profile_id}"))?
+            .clone();
+        app.active_profile_id = Some(found.id);
+        if !found.exe_path.is_empty() {
+            app.entry_path = found.exe_path;
+        }
+        self.store.save_registry(&reg)?;
+        Ok(reg)
+    }
+
+    pub fn discover_app_targets(&self, app_id: &str) -> Result<Vec<SourceTargetInfo>> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .into_iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        Ok(discover_source_targets(Path::new(&app.root_path)))
+    }
+
+    pub fn check_app_freshness(&self, app_id: &str) -> Result<FreshnessInfo> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .into_iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        let exe = app.effective_profile().exe_path;
+        Ok(check_source_freshness(
+            Path::new(&app.root_path),
+            Path::new(&exe),
+        ))
     }
 
     /// 在 Windows 资源管理器中定位文件或打开目录（附带防黑窗标记）。

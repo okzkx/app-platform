@@ -2,11 +2,13 @@
 
 mod commands;
 
+use std::sync::Arc;
+
 use app_platform::cli::CliOptions;
 use app_platform::logging;
 use app_platform::model::{DisplayRect, clamp_ui_zoom, sanitize_window_bounds};
 use app_platform::service::AppPlatformService;
-use tauri::{LogicalPosition, LogicalSize, Manager, WindowEvent};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WindowEvent};
 
 pub struct AppState {
     pub service: AppPlatformService,
@@ -38,6 +40,11 @@ pub fn run(opts: CliOptions) {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { service })
         .setup(move |app| {
+            let log_handle = app.handle().clone();
+            svc_for_setup.set_log_event_callback(Arc::new(move |ev| {
+                let _ = log_handle.emit("ap://log-line", &ev);
+            }));
+
             if let Some(window) = app.get_webview_window("main") {
                 restore_window_bounds(&window, &svc_for_setup);
                 let _ = window.show();
@@ -75,6 +82,14 @@ pub fn run(opts: CliOptions) {
             commands::app_get_preferences,
             commands::app_save_preferences,
             commands::app_open_in_explorer,
+            commands::app_launch,
+            commands::app_get_logs,
+            commands::app_clear_logs,
+            commands::app_save_launch_profile,
+            commands::app_delete_launch_profile,
+            commands::app_set_active_profile,
+            commands::app_discover_targets,
+            commands::app_check_freshness,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
