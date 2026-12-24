@@ -63,11 +63,13 @@ pub struct AppPlatformService {
 impl AppPlatformService {
     pub fn new(opts: &CliOptions) -> Result<Self> {
         let store = RegistryStore::open(opts.state_dir.as_deref())?;
+        let monitor = ProcessMonitor::new();
+        monitor.set_window_title_provider(Arc::new(crate::process::collect_window_titles_for_pids));
         Ok(Self {
             store: Arc::new(store),
             launcher: AppLauncher::new(),
             builder: BuildRunner::new(),
-            monitor: ProcessMonitor::new(),
+            monitor,
         })
     }
 
