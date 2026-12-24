@@ -4,7 +4,7 @@
 **/*.rs.bk
 
 # Node / Frontend
-/node_modules
+node_modules/
 /dist
 /dist-mcp
 *.tsbuildinfo

@@ -207,6 +207,14 @@ impl McpHostManager {
         session.read_resource(uri, DEFAULT_CALL_TIMEOUT)
     }
 
+    /// 返回指定活跃内嵌会话的已缓存单文件 HTML，供独立 `mcp-embed` 自定义协议源直接提供给 `<iframe>`。
+    pub fn cached_html(&self, app_id: &str) -> Option<String> {
+        let guard = self.sessions.lock().ok()?;
+        guard
+            .get(app_id)
+            .map(|e| e.session.app_html().to_string())
+    }
+
     pub fn list_sessions(&self) -> Vec<McpSessionSummaryDto> {
         let Ok(guard) = self.sessions.lock() else {
             return Vec::new();

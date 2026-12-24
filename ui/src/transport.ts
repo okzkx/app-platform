@@ -17,6 +17,8 @@ import {
   type LaunchedInstance,
   type LogLineEvent,
   type LogSnapshot,
+  type McpEmbeddedSessionDto,
+  type McpSessionSummaryDto,
   type ProcessActionResult,
   type RuntimeOverviewSnapshot,
   type SourceTargetInfo,
@@ -72,6 +74,13 @@ export interface AppPlatformTransport {
   killAppProcessTree(appId: string, targetPid?: number | null): Promise<ProcessActionResult>;
   restartApp(appId: string, profileId?: string | null): Promise<ProcessActionResult>;
   gracefulCloseBatch(appIds: string[]): Promise<ProcessActionResult[]>;
+  mcpEnsureStarted(appId: string): Promise<McpEmbeddedSessionDto>;
+  mcpRestart(appId: string): Promise<McpEmbeddedSessionDto>;
+  mcpStop(appId: string): Promise<void>;
+  mcpCallTool(appId: string, toolName: string, args: Record<string, unknown>): Promise<unknown>;
+  mcpReadResource(appId: string, uri: string): Promise<unknown>;
+  mcpListSessions(): Promise<McpSessionSummaryDto[]>;
+  getMcpEmbedUrl?(appId: string, nonce: number): string | null;
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void;
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
@@ -235,6 +244,34 @@ class TauriAppTransport implements AppPlatformTransport {
 
   gracefulCloseBatch(appIds: string[]): Promise<ProcessActionResult[]> {
     return invoke<ProcessActionResult[]>('process_graceful_close_batch', { appIds });
+  }
+
+  mcpEnsureStarted(appId: string): Promise<McpEmbeddedSessionDto> {
+    return invoke<McpEmbeddedSessionDto>('mcp_ensure_started', { appId });
+  }
+
+  mcpRestart(appId: string): Promise<McpEmbeddedSessionDto> {
+    return invoke<McpEmbeddedSessionDto>('mcp_restart', { appId });
+  }
+
+  mcpStop(appId: string): Promise<void> {
+    return invoke<void>('mcp_stop', { appId });
+  }
+
+  mcpCallTool(appId: string, toolName: string, args: Record<string, unknown>): Promise<unknown> {
+    return invoke<unknown>('mcp_call_tool', { appId, toolName, arguments: args });
+  }
+
+  mcpReadResource(appId: string, uri: string): Promise<unknown> {
+    return invoke<unknown>('mcp_read_resource', { appId, uri });
+  }
+
+  mcpListSessions(): Promise<McpSessionSummaryDto[]> {
+    return invoke<McpSessionSummaryDto[]>('mcp_list_sessions');
+  }
+
+  getMcpEmbedUrl(appId: string, nonce: number): string {
+    return `http://mcp-embed.localhost/app/${encodeURIComponent(appId)}/${nonce}`;
   }
 
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void {
@@ -487,6 +524,35 @@ class MemoryPreviewTransport implements AppPlatformTransport {
       action: 'graceful_close',
       message: '预览模式已温和关闭',
     }));
+  }
+
+  async mcpEnsureStarted(appId: string): Promise<McpEmbeddedSessionDto> {
+    return {
+      appId,
+      serverName: 'preview-mcp',
+      pid: 8888,
+      alive: true,
+      uiResourceUri: 'ui://preview/app.html',
+      html: '<!doctype html><html><body><p>MCP Preview</p></body></html>',
+    };
+  }
+
+  async mcpRestart(appId: string): Promise<McpEmbeddedSessionDto> {
+    return this.mcpEnsureStarted(appId);
+  }
+
+  async mcpStop(): Promise<void> {}
+
+  async mcpCallTool(): Promise<unknown> {
+    return { structuredContent: { data: {} } };
+  }
+
+  async mcpReadResource(): Promise<unknown> {
+    return { contents: [] };
+  }
+
+  async mcpListSessions(): Promise<McpSessionSummaryDto[]> {
+    return [];
   }
 
   subscribeRuntimeSnapshot(): () => void {
