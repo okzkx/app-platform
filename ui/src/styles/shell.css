@@ -105,11 +105,11 @@
 }
 
 .ap-root .ap-topbar-center {
-  flex: none;
+  flex: 0 0 auto;
 }
 
 .ap-root .ap-topbar-right {
-  flex: 1 1 0;
+  flex: 0 0 auto;
   justify-content: flex-end;
 }
 
@@ -883,7 +883,8 @@
 }
 
 /* 模态弹窗 */
-.ap-root .ap-modal-backdrop {
+.ap-root .ap-modal-backdrop,
+.ap-root .ap-modal-overlay {
   position: fixed;
   inset: 0;
   background: var(--backdrop);
