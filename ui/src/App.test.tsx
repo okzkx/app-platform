@@ -266,6 +266,24 @@ function createMockHarness(initialZoom = 1.3) {
     mcpCallTool: vi.fn(async () => ({ structuredContent: { data: {} } })),
     mcpReadResource: vi.fn(async () => ({ contents: [] })),
     mcpListSessions: vi.fn(async () => []),
+    upsertWorkSet: vi.fn(async (ws) => {
+      registry = { ...registry, workSets: [...registry.workSets.filter((w) => w.id !== ws.id), ws] };
+      return structuredClone(registry);
+    }),
+    removeWorkSet: vi.fn(async (id: string) => {
+      registry = { ...registry, workSets: registry.workSets.filter((w) => w.id !== id) };
+      return structuredClone(registry);
+    }),
+    launchWorkSet: vi.fn(async (id: string) => ({
+      workSetId: id,
+      workSetName: '研发联调',
+      launchedIds: ['app_bevy'],
+      embeddedReadyIds: [],
+      skippedRunningIds: [],
+      errors: [],
+      message: '工作集已启动',
+    })),
+    gracefulCloseWorkSet: vi.fn(async () => []),
     subscribeRuntimeSnapshot: vi.fn(() => () => {}),
     subscribeLogLines: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),
@@ -391,5 +409,36 @@ describe('App workbench shell', () => {
     await waitFor(() => {
       expect(transport.redetectApp).toHaveBeenCalledWith('app_feishu');
     });
+  });
+
+  it('opens OverviewView, Ctrl+K palette, Ctrl+/ shortcuts modal, and navigates history with Alt+Arrows', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /应用总览/ })).toBeInTheDocument();
+    });
+
+    // 切到应用总览并检验 KPI 与工作集入口
+    fireEvent.click(screen.getByRole('tab', { name: /应用总览/ }));
+    expect(screen.getByText('应用分组总览')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /新建工作集/ })).toBeInTheDocument();
+
+    // Alt+← 返回先前的工作台视图
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();
+    });
+
+    // Ctrl+K 打开全局秒搜面板并切换深色主题
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const paletteInput = screen.getByLabelText('全局检索输入框');
+    fireEvent.change(paletteInput, { target: { value: '深色' } });
+    fireEvent.keyDown(paletteInput, { key: 'Enter' });
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    // Ctrl+/ 打开快捷键速查弹窗
+    fireEvent.keyDown(window, { key: '/', ctrlKey: true });
+    expect(screen.getByRole('dialog', { name: '快捷键速查表' })).toBeInTheDocument();
   });
 });

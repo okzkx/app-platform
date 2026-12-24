@@ -22,6 +22,8 @@ import {
   type ProcessActionResult,
   type RuntimeOverviewSnapshot,
   type SourceTargetInfo,
+  type WorkSet,
+  type WorkSetLaunchResult,
 } from './types';
 
 function isTauriRuntime(): boolean {
@@ -81,6 +83,10 @@ export interface AppPlatformTransport {
   mcpReadResource(appId: string, uri: string): Promise<unknown>;
   mcpListSessions(): Promise<McpSessionSummaryDto[]>;
   getMcpEmbedUrl?(appId: string, nonce: number): string | null;
+  upsertWorkSet(workSet: WorkSet): Promise<AppRegistryData>;
+  removeWorkSet(workSetId: string): Promise<AppRegistryData>;
+  launchWorkSet(workSetId: string): Promise<WorkSetLaunchResult>;
+  gracefulCloseWorkSet(workSetId: string): Promise<ProcessActionResult[]>;
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void;
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
@@ -272,6 +278,22 @@ class TauriAppTransport implements AppPlatformTransport {
 
   getMcpEmbedUrl(appId: string, nonce: number): string {
     return `http://mcp-embed.localhost/app/${encodeURIComponent(appId)}/${nonce}`;
+  }
+
+  upsertWorkSet(workSet: WorkSet): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('workset_upsert', { workSet });
+  }
+
+  removeWorkSet(workSetId: string): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('workset_remove', { workSetId });
+  }
+
+  launchWorkSet(workSetId: string): Promise<WorkSetLaunchResult> {
+    return invoke<WorkSetLaunchResult>('workset_launch', { workSetId });
+  }
+
+  gracefulCloseWorkSet(workSetId: string): Promise<ProcessActionResult[]> {
+    return invoke<ProcessActionResult[]>('workset_graceful_close', { workSetId });
   }
 
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void {
@@ -552,6 +574,34 @@ class MemoryPreviewTransport implements AppPlatformTransport {
   }
 
   async mcpListSessions(): Promise<McpSessionSummaryDto[]> {
+    return [];
+  }
+
+  async upsertWorkSet(workSet: WorkSet): Promise<AppRegistryData> {
+    const idx = this.registry.workSets.findIndex((w) => w.id === workSet.id);
+    if (idx >= 0) this.registry.workSets[idx] = workSet;
+    else this.registry.workSets.push(workSet);
+    return structuredClone(this.registry);
+  }
+
+  async removeWorkSet(workSetId: string): Promise<AppRegistryData> {
+    this.registry.workSets = this.registry.workSets.filter((w) => w.id !== workSetId);
+    return structuredClone(this.registry);
+  }
+
+  async launchWorkSet(workSetId: string): Promise<WorkSetLaunchResult> {
+    return {
+      workSetId,
+      workSetName: '工作集',
+      launchedIds: [],
+      embeddedReadyIds: [],
+      skippedRunningIds: [],
+      errors: [],
+      message: '预览模式已执行',
+    };
+  }
+
+  async gracefulCloseWorkSet(): Promise<ProcessActionResult[]> {
     return [];
   }
 

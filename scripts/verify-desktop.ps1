@@ -232,7 +232,15 @@ function Invoke-SinglePerspective(
       schemaVersion = 1
       apps = $apps
       groups = @('默认分组', '源码工程', '桌面工具', '效率插件')
-      workSets = @()
+      workSets = @(
+        [ordered]@{
+          id = 'ws_demo_daily'
+          name = '日常研发联调'
+          description = '一键顺序拉起 Bevy 渲染器、Projects Mgr 内嵌与 Everything'
+          appIds = @('app_demo_bevy', 'app_demo_pm', 'app_demo_everything')
+          staggerMs = 450
+        }
+      )
     }
     [System.IO.File]::WriteAllText(
       (Join-Path $stateDir 'registry.json'),
