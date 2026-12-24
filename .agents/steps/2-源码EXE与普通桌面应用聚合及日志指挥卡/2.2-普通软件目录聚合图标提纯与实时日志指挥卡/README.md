@@ -4,14 +4,14 @@ kind: segment
 id: "2.2"
 step: 2
 title: 普通软件目录聚合图标提纯与实时日志指挥卡
-status: planned
-status_label: 待开工
+status: completed
+status_label: 收官
 summary: 完善普通不带源码安装目录（以 C:\Program Files\Everything 为标杆）的智能入口筛查、只读目录兼容、拖拽导入与图标元数据提取，打造右侧「应用指挥卡」工作台并接入受管启动进程的实时 stdout/stderr 环形日志面板
 ---
 
 # 2.2 普通软件目录聚合图标提纯与实时日志指挥卡
 
-> 状态：**⬜ 待开工（2026-12-24 已立案）** ｜ 上级：[步骤 2：源码 EXE 与普通桌面应用聚合及日志指挥卡](../README.md)
+> 状态：**✅ 收官（2026-12-24 已验收）** ｜ 上级：[步骤 2：源码 EXE 与普通桌面应用聚合及日志指挥卡](../README.md)
 
 ## 计划
 
@@ -31,16 +31,16 @@ summary: 完善普通不带源码安装目录（以 C:\Program Files\Everything 
 
 ## 结果
 
-尚未开工（2026-12-24 已立案）。
+已于 2026-12-24 完成全部 4 个小步骤并通过 M2 闭环验收：增强普通安装目录只读打分（实测 `C:\Program Files\Everything` 零写入过滤 `Uninstall.exe` 锁定 `Everything.exe` 并提取图标至私有目录）、接通拖放导入、交付应用档案编辑弹窗（含二次确认安全移除）以及右侧「应用指挥卡」与 5000 行环形缓冲实时日志面板；`vitest` 5/5、`cargo test` 24/24、`cargo clippy` 零警告及 Release `.exe` 三视角审图与 `WM_CLOSE` 全绿。
 
 ## 任务与记录
 
 | 编号 | 打算做什么 | 结果 | 记录 |
 |---|---|---|---|
-| 2.2.1 | 增强普通软件目录候选 `.exe` 智能打分过滤（严格只读兼容 `Program Files`），标杆验证 `C:\Program Files\Everything` 自动过滤 `Uninstall.exe` 锁定 `Everything.exe`，并支持拖入目录/`.exe`/`.lnk` | 尚未开工 | 待开工 |
-| 2.2.2 | 完善应用档案编辑弹窗（别名、分组、标签、置顶、工作目录与参数）与安全移除（仅移清册不删磁盘文件） | 尚未开工 | 待开工 |
-| 2.2.3 | 落地纯 Rust 受管进程 `stdout`/`stderr` 环形缓冲日志流与事件推送（防海量输出内存膨胀） | 尚未开工 | 待开工 |
-| 2.2.4 | 落地右侧「应用指挥卡」与实时日志查看面板，完成 `C:\Program Files\Everything` 与 `F:\okzkx\bevy` 双样板一键启动及日志真机验收 | 尚未开工 | 待开工 |
+| 2.2.1 | 增强普通软件目录候选 `.exe` 智能打分过滤（严格只读兼容 `Program Files`），标杆验证 `C:\Program Files\Everything` 自动过滤 `Uninstall.exe` 锁定 `Everything.exe`，并支持拖入目录/`.exe`/`.lnk` | 已完成：扩展辅助程序黑名单与 Electron/Qt 嵌套打分，接通 Tauri 拖放导入桥接并通过只读实测 | `c6efff3` |
+| 2.2.2 | 完善应用档案编辑弹窗（别名、分组、标签、置顶、工作目录与参数）与安全移除（仅移清册不删磁盘文件） | 已完成：落地 `EditAppModal` 完整配置编辑、安全移除二次确认与 Step 2 传输层契约 | `a8fd37c` |
+| 2.2.3 | 落地纯 Rust 受管进程 `stdout`/`stderr` 环形缓冲日志流与事件推送（防海量输出内存膨胀） | 已完成：落地 `LogConsolePanel` 关键词/仅看 stderr/自动滚底/复制清空与动态主题代码底色 | `2fa9c75` |
+| 2.2.4 | 落地右侧「应用指挥卡」与实时日志查看面板，完成 `C:\Program Files\Everything` 与 `F:\okzkx\bevy` 双样板一键启动及日志真机验收 | 已完成：交付 `CommandCardView`、拖放监听与双样板集成测试；24/24 + 5/5 + Release 真机三视角审图全绿 | `57cfc79` |
 
 ## 详细材料
 
