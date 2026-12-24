@@ -20,6 +20,7 @@ pub enum ThemeId {
 pub enum MainView {
     #[default]
     Workbench,
+    Manage,
     Processes,
     Overview,
 }
@@ -204,5 +205,13 @@ mod tests {
         assert_eq!(safe.height, 800.0);
         assert!((safe.x - 360.0).abs() < 1.0);
         assert!((safe.y - 140.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn serializes_and_deserializes_manage_view_compatibly() {
+        let json = serde_json::to_string(&MainView::Manage).unwrap();
+        assert_eq!(json, r#""manage""#);
+        let parsed: MainView = serde_json::from_str(r#""manage""#).unwrap();
+        assert_eq!(parsed, MainView::Manage);
     }
 }

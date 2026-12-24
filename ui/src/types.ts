@@ -2,7 +2,7 @@
 
 export type AppKind = 'source_exe' | 'tauri_mcp' | 'tauri_source' | 'desktop_exe';
 export type ThemeId = 'light' | 'dark' | 'warm_beige';
-export type MainView = 'workbench' | 'processes' | 'overview';
+export type MainView = 'workbench' | 'manage' | 'processes' | 'overview';
 export type SidebarFilter = 'all' | 'running' | 'embedded' | 'source_exe' | 'desktop_exe' | 'tauri';
 export type SidebarSort = 'default' | 'running_first' | 'recent' | 'name_asc';
 export type ExitProcessPolicy = 'keep_external_stop_managed' | 'graceful_close_platform_launched';
@@ -85,6 +85,22 @@ export interface PeMetadata {
   companyName?: string | null;
   iconCachePath?: string | null;
   iconDataUrl?: string | null;
+}
+
+export interface AppReadmeDto {
+  found: boolean;
+  fileName?: string | null;
+  filePath?: string | null;
+  content: string;
+  truncated: boolean;
+  modifiedAt?: number | null;
+  isPlainText: boolean;
+}
+
+export interface AppReadmeAssetDto {
+  found: boolean;
+  mime: string;
+  dataUrl: string;
 }
 
 export interface AppEntry {

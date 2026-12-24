@@ -118,6 +118,28 @@ pub struct PeMetadata {
     pub icon_data_url: Option<String>,
 }
 
+/// 应用目录只读发现的 README 文档内容 DTO（供应用介绍页渲染）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppReadmeDto {
+    pub found: bool,
+    pub file_name: Option<String>,
+    pub file_path: Option<String>,
+    pub content: String,
+    pub truncated: bool,
+    pub modified_at: Option<i64>,
+    pub is_plain_text: bool,
+}
+
+/// README 内联引用的同目录本地图片只读加载结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppReadmeAssetDto {
+    pub found: bool,
+    pub mime: String,
+    pub data_url: String,
+}
+
 /// 已聚合到本地清册中的单个应用档案。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

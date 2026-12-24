@@ -2,6 +2,7 @@
 
 pub mod atomic;
 pub mod icon_cache;
+pub mod readme;
 pub mod registry;
 
 pub use atomic::{
@@ -9,4 +10,5 @@ pub use atomic::{
     read_json_with_bak_recovery, resolve_app_data_dir, validate_path_within_dir,
 };
 pub use icon_cache::extract_or_load_pe_metadata;
+pub use readme::{read_app_readme, read_app_readme_asset};
 pub use registry::{RegistryStore, UpsertOutcome};

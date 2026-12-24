@@ -154,6 +154,19 @@ impl RegistryStore {
         Ok(cloned)
     }
 
+    pub fn add_group(&self, group_name: &str) -> Result<AppRegistryData> {
+        let clean = group_name.trim();
+        if clean.is_empty() {
+            bail!("分组名称不能为空");
+        }
+        let mut data = self.load_registry()?;
+        if !data.groups.iter().any(|g| g == clean) {
+            data.groups.push(clean.to_string());
+            self.save_registry(&data)?;
+        }
+        Ok(data)
+    }
+
     pub fn upsert_work_set(&self, mut ws: WorkSet) -> Result<WorkSet> {
         let mut data = self.load_registry()?;
         if ws.name.trim().is_empty() {

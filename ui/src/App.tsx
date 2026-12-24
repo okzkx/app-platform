@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddAppModal } from './components/AddAppModal';
+import { AppManagerView } from './components/AppManagerView';
 import { AppSidebar } from './components/AppSidebar';
 import { CommandCardView } from './components/CommandCardView';
 import { EditAppModal } from './components/EditAppModal';
-import { EmbeddedMcpHostView } from './components/EmbeddedMcpHostView';
-import { IconPlus } from './components/Icons';
+import {
+  EmbeddedMcpHostView,
+  type EmbeddedMcpHostHandle,
+} from './components/EmbeddedMcpHostView';
 import { McpGuideModal } from './components/McpGuideModal';
 import { OverviewView } from './components/OverviewView';
 import { PaletteModal } from './components/PaletteModal';
@@ -80,6 +83,8 @@ export const App: React.FC<AppProps> = ({
   });
   const [busyWorkSetId, setBusyWorkSetId] = useState<string | null>(null);
   const [embeddedAppIds, setEmbeddedAppIds] = useState<string[]>([]);
+  const [activeEmbeddedAppId, setActiveEmbeddedAppId] = useState<string | null>(null);
+  const embedHostRef = useRef<EmbeddedMcpHostHandle>(null);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
   const [confirmKillActive, setConfirmKillActive] = useState(false);
@@ -296,7 +301,11 @@ export const App: React.FC<AppProps> = ({
       }
       if (key === '1') {
         e.preventDefault();
-        updatePrefs({ activeView: 'workbench' });
+        if (prefs.selectedAppId) {
+          updatePrefs({ activeView: 'workbench' });
+        } else {
+          updatePrefs({ activeView: 'manage', selectedAppId: null });
+        }
         return;
       }
       if (key === '2') {
@@ -352,18 +361,15 @@ export const App: React.FC<AppProps> = ({
     settingsOpen,
     prefs.uiZoom,
     prefs.sidebarCollapsed,
+    prefs.selectedAppId,
     updatePrefs,
     handleGoBack,
     handleGoForward,
   ]);
 
   const activeApp = useMemo(() => {
-    if (registry.apps.length === 0) return null;
-    if (prefs.selectedAppId) {
-      const found = registry.apps.find((a) => a.id === prefs.selectedAppId);
-      if (found) return found;
-    }
-    return registry.apps[0] ?? null;
+    if (!prefs.selectedAppId) return null;
+    return registry.apps.find((a) => a.id === prefs.selectedAppId) ?? null;
   }, [registry.apps, prefs.selectedAppId]);
 
   const handleAddSingle = async (
@@ -395,17 +401,106 @@ export const App: React.FC<AppProps> = ({
     );
   };
 
+  const handleOpenAppManager = useCallback(() => {
+    setActiveEmbeddedAppId(null);
+    updatePrefs({ selectedAppId: null, activeView: 'manage' });
+  }, [updatePrefs]);
+
+  const handleSelectAppIntro = useCallback(
+    (appId: string) => {
+      setActiveEmbeddedAppId(null);
+      updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+    },
+    [updatePrefs],
+  );
+
+  const handleOpenEmbedded = useCallback(
+    (appId: string) => {
+      updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+      setActiveEmbeddedAppId(appId);
+    },
+    [updatePrefs],
+  );
+
+  const handleBackToIntro = useCallback(() => {
+    setActiveEmbeddedAppId(null);
+  }, []);
+
   const handleRemoveApp = async (appId: string, name: string) => {
     try {
+      if (embeddedAppIdSet.has(appId) || activeEmbeddedAppId === appId) {
+        await embedHostRef.current?.stopSession(appId, name);
+      }
+      if (activeEmbeddedAppId === appId) {
+        setActiveEmbeddedAppId(null);
+      }
       const next = await transport.removeApp(appId);
       setRegistry(next);
       if (prefs.selectedAppId === appId) {
-        updatePrefs({ selectedAppId: next.apps[0]?.id ?? null });
+        updatePrefs({ selectedAppId: null, activeView: 'manage' });
       }
       showToast(`已从清册移除「${name}」（原软件文件未做任何删除）`, 'info');
     } catch (e) {
       showToast(`移除失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     }
+  };
+
+  const handleRemoveBatch = async (items: Array<{ id: string; name: string }>) => {
+    let removedCount = 0;
+    let latestReg = registry;
+    for (const item of items) {
+      try {
+        if (embeddedAppIdSet.has(item.id) || activeEmbeddedAppId === item.id) {
+          await embedHostRef.current?.stopSession(item.id, item.name);
+        }
+        latestReg = await transport.removeApp(item.id);
+        removedCount += 1;
+      } catch {
+        // 继续处理其余选中项
+      }
+    }
+    setRegistry(latestReg);
+    if (prefs.selectedAppId && items.some((i) => i.id === prefs.selectedAppId)) {
+      setActiveEmbeddedAppId(null);
+      updatePrefs({ selectedAppId: null, activeView: 'manage' });
+    }
+    showToast(`已从清册批量移除 ${removedCount} 个应用（原软件文件未做任何删除）`, 'info');
+  };
+
+  const handleChangeAppGroup = async (app: import('./types').AppEntry, nextGroup: string) => {
+    try {
+      const next = await transport.updateApp({ ...app, group: nextGroup });
+      setRegistry(next);
+      showToast(`已将「${app.name}」移至分组「${nextGroup}」`, 'ok');
+    } catch (e) {
+      showToast(`修改分组失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  const handleAddGroup = async (groupName: string) => {
+    try {
+      const next = await transport.addGroup(groupName);
+      setRegistry(next);
+      showToast(`已新建分组「${groupName}」`, 'ok');
+    } catch (e) {
+      showToast(`新建分组失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  const handleRedetectAll = async () => {
+    let okCount = 0;
+    let latestReg = registry;
+    for (const app of registry.apps) {
+      try {
+        const res = await transport.redetectApp(app.id);
+        latestReg = res.registry;
+        okCount += 1;
+      } catch {
+        // 单个路径失效不阻断其余探测
+      }
+    }
+    setRegistry(latestReg);
+    showToast(`全部重新探测完成：已更新 ${okCount}/${registry.apps.length} 个应用`, 'ok');
   };
 
   const handleTogglePin = async (appId: string) => {
@@ -532,7 +627,13 @@ export const App: React.FC<AppProps> = ({
         onGoBack={handleGoBack}
         onGoForward={handleGoForward}
         onToggleSidebar={() => updatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
-        onSelectView={(v: MainView) => updatePrefs({ activeView: v })}
+        onSelectView={(v: MainView) => {
+          if (v === 'workbench' && !activeApp) {
+            handleOpenAppManager();
+          } else {
+            updatePrefs({ activeView: v });
+          }
+        }}
         onRefresh={() => {
           void loadBootstrap();
           void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
@@ -556,6 +657,10 @@ export const App: React.FC<AppProps> = ({
             width={prefs.sidebarWidth}
             apps={registry.apps}
             selectedAppId={activeApp?.id ?? null}
+            manageActive={
+              prefs.activeView === 'manage' ||
+              (prefs.activeView === 'workbench' && !activeApp)
+            }
             filter={prefs.sidebarFilter}
             sort={prefs.sidebarSort}
             runtimeByApp={runtimeByApp}
@@ -564,7 +669,9 @@ export const App: React.FC<AppProps> = ({
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
             onChangeSort={(sidebarSort: SidebarSort) => updatePrefs({ sidebarSort })}
-            onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+            onSelectManage={handleOpenAppManager}
+            onSelectApp={handleSelectAppIntro}
+            onQuickEmbed={handleOpenEmbedded}
             onQuickLaunch={(id) => {
               void transport
                 .launchApp(id, null)
@@ -585,151 +692,190 @@ export const App: React.FC<AppProps> = ({
         )}
 
         <main className="ap-main">
-          <EmbeddedMcpHostView
-            activeApp={activeApp}
-            visible={prefs.activeView === 'workbench' && activeApp?.kind === 'tauri_mcp'}
-            themeId={prefs.theme}
-            keepaliveLimit={prefs.mcpKeepaliveLimit}
-            transport={transport}
-            onNotify={showToast}
-            onEmbeddedIdsChange={setEmbeddedAppIds}
-            onRefreshRuntime={refreshRuntimeSafe}
-          />
+          {(() => {
+            const showingEmbedded =
+              prefs.activeView === 'workbench' &&
+              Boolean(
+                activeApp &&
+                  activeApp.kind === 'tauri_mcp' &&
+                  activeEmbeddedAppId === activeApp.id,
+              );
+            return (
+              <>
+                <EmbeddedMcpHostView
+                  ref={embedHostRef}
+                  targetApp={showingEmbedded ? activeApp : null}
+                  visible={showingEmbedded}
+                  themeId={prefs.theme}
+                  keepaliveLimit={prefs.mcpKeepaliveLimit}
+                  transport={transport}
+                  onNotify={showToast}
+                  onEmbeddedIdsChange={setEmbeddedAppIds}
+                  onRefreshRuntime={refreshRuntimeSafe}
+                  onBackToIntro={handleBackToIntro}
+                />
 
-          {prefs.activeView === 'workbench' && !activeApp && (
-            <section className="ap-empty-hero">
-              <h2>欢迎使用 app-platform 本地应用聚合工作台</h2>
-              <p>
-                把电脑里散落的带源码 EXE 工程、遵循 SEP-1865 MCP App 协议的 Tauri
-                工具和普通无源码软件统一收拢到这一个窗口里，一键拉起、右侧直显、运行态实时可控。
-              </p>
-              <div className="ap-feature-grid">
-                <div className="ap-feature-item">
-                  <strong>源码 EXE 工程</strong>
-                  <span>导入如 F:\okzkx\bevy，自动识别 target\release\ash_renderer.exe。</span>
-                </div>
-                <div className="ap-feature-item">
-                  <strong>Tauri / MCP 直显</strong>
-                  <span>识别 mcp_config.json，后续步骤将在右侧像 AGY Global 一样无缝运行。</span>
-                </div>
-                <div className="ap-feature-item">
-                  <strong>普通桌面软件</strong>
-                  <span>只读扫描如 Program Files\Everything，自动筛掉卸载程序锁定主入口。</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="ap-btn ap-btn-primary"
-                style={{ marginTop: 4 }}
-                onClick={() => setAddModalOpen(true)}
-              >
-                <IconPlus size={13} />
-                <span>添加本地应用或批量扫描目录</span>
-              </button>
-            </section>
-          )}
-
-          {prefs.activeView === 'workbench' && activeApp && activeApp.kind !== 'tauri_mcp' && (
-            <CommandCardView
-              app={activeApp}
-              transport={transport}
-              onEditApp={() => setEditingApp(activeApp)}
-              onRedetect={() => void handleRedetect(activeApp.id)}
-              onRegistryChanged={setRegistry}
-              onNotify={showToast}
-              onOpenMcpGuide={() => setMcpGuideOpen(true)}
-              extraRuntimeSlot={
-                runtimeByApp[activeApp.id] &&
-                runtimeByApp[activeApp.id].totalProcessCount > 0 ? (
-                  <section
-                    className="ap-card"
-                    style={{
-                      padding: '11px 16px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      flexWrap: 'wrap',
+                {(prefs.activeView === 'manage' ||
+                  (prefs.activeView === 'workbench' && !activeApp)) && (
+                  <AppManagerView
+                    apps={registry.apps}
+                    groups={registry.groups}
+                    runtimeByApp={runtimeByApp}
+                    embeddedAppIds={embeddedAppIdSet}
+                    onOpenAddModal={() => setAddModalOpen(true)}
+                    onSelectIntro={handleSelectAppIntro}
+                    onOpenEmbedded={handleOpenEmbedded}
+                    onLaunchApp={(id) => {
+                      void transport
+                        .launchApp(id, null)
+                        .then((inst) => {
+                          showToast(`已启动 (PID ${inst.pid})`, 'ok');
+                          refreshRuntimeSafe();
+                        })
+                        .catch((e) =>
+                          showToast(
+                            `启动失败：${e instanceof Error ? e.message : String(e)}`,
+                            'error',
+                          ),
+                        );
                     }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="ap-badge is-ok ap-mono">
-                        运行中 · {runtimeByApp[activeApp.id].totalProcessCount} 进程
-                      </span>
-                      <span className="ap-mono" style={{ fontSize: 12 }}>
-                        内存 {formatMemoryMb(runtimeByApp[activeApp.id].totalMemoryBytes)}
-                      </span>
-                      <span className="ap-mono" style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>
-                        CPU {runtimeByApp[activeApp.id].totalCpuPercent.toFixed(1)}%
-                      </span>
-                      <span className="ap-mono" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
-                        时长 {formatUptime(runtimeByApp[activeApp.id].earliestStartedAt)}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleFocusApp(activeApp.id)}
-                      >
-                        唤出窗口
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleGracefulCloseApp(activeApp.id)}
-                      >
-                        温和关闭
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleRestartApp(activeApp.id)}
-                      >
-                        重启
-                      </button>
-                      {confirmKillActive ? (
-                        <>
-                          <button
-                            type="button"
-                            className="ap-btn ap-btn-danger ap-btn-sm"
-                            onClick={() => {
-                              setConfirmKillActive(false);
-                              void handleKillTreeApp(activeApp.id, null);
-                            }}
-                          >
-                            确认强杀进程树
-                          </button>
-                          <button
-                            type="button"
-                            className="ap-btn ap-btn-sm"
-                            onClick={() => setConfirmKillActive(false)}
-                          >
-                            取消
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ap-btn ap-btn-danger ap-btn-sm"
-                          onClick={() => setConfirmKillActive(true)}
+                    onFocusApp={(id) => void handleFocusApp(id)}
+                    onEditApp={(app) => setEditingApp(app)}
+                    onOpenFolder={(path) => {
+                      void transport
+                        .openInExplorer(path)
+                        .catch((e) =>
+                          showToast(
+                            `打开目录失败：${e instanceof Error ? e.message : String(e)}`,
+                            'error',
+                          ),
+                        );
+                    }}
+                    onTogglePin={handleTogglePin}
+                    onRedetectApp={handleRedetect}
+                    onRedetectAll={handleRedetectAll}
+                    onChangeAppGroup={handleChangeAppGroup}
+                    onAddGroup={handleAddGroup}
+                    onRemoveApp={handleRemoveApp}
+                    onRemoveBatch={handleRemoveBatch}
+                  />
+                )}
+
+                {prefs.activeView === 'workbench' && activeApp && !showingEmbedded && (
+                  <CommandCardView
+                    app={activeApp}
+                    transport={transport}
+                    isEmbeddedActive={embeddedAppIdSet.has(activeApp.id)}
+                    onOpenEmbedded={
+                      activeApp.kind === 'tauri_mcp'
+                        ? () => handleOpenEmbedded(activeApp.id)
+                        : undefined
+                    }
+                    onStopEmbedded={
+                      activeApp.kind === 'tauri_mcp' && embeddedAppIdSet.has(activeApp.id)
+                        ? () => void embedHostRef.current?.stopSession(activeApp.id, activeApp.name)
+                        : undefined
+                    }
+                    onEditApp={() => setEditingApp(activeApp)}
+                    onRedetect={() => void handleRedetect(activeApp.id)}
+                    onRegistryChanged={setRegistry}
+                    onNotify={showToast}
+                    onOpenMcpGuide={() => setMcpGuideOpen(true)}
+                    extraRuntimeSlot={
+                      runtimeByApp[activeApp.id] &&
+                      runtimeByApp[activeApp.id].totalProcessCount > 0 ? (
+                        <section
+                          className="ap-card"
+                          style={{
+                            padding: '11px 16px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
                         >
-                          结束进程树
-                        </button>
-                      )}
-                    </div>
-                  </section>
-                ) : null
-              }
-            />
-          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className="ap-badge is-ok ap-mono">
+                              运行中 · {runtimeByApp[activeApp.id].totalProcessCount} 进程
+                            </span>
+                            <span className="ap-mono" style={{ fontSize: 12 }}>
+                              内存 {formatMemoryMb(runtimeByApp[activeApp.id].totalMemoryBytes)}
+                            </span>
+                            <span className="ap-mono" style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>
+                              CPU {runtimeByApp[activeApp.id].totalCpuPercent.toFixed(1)}%
+                            </span>
+                            <span className="ap-mono" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                              时长 {formatUptime(runtimeByApp[activeApp.id].earliestStartedAt)}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-sm"
+                              onClick={() => void handleFocusApp(activeApp.id)}
+                            >
+                              唤出窗口
+                            </button>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-sm"
+                              onClick={() => void handleGracefulCloseApp(activeApp.id)}
+                            >
+                              温和关闭
+                            </button>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-sm"
+                              onClick={() => void handleRestartApp(activeApp.id)}
+                            >
+                              重启
+                            </button>
+                            {confirmKillActive ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-danger ap-btn-sm"
+                                  onClick={() => {
+                                    setConfirmKillActive(false);
+                                    void handleKillTreeApp(activeApp.id, null);
+                                  }}
+                                >
+                                  确认强杀进程树
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-sm"
+                                  onClick={() => setConfirmKillActive(false)}
+                                >
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ap-btn ap-btn-danger ap-btn-sm"
+                                onClick={() => setConfirmKillActive(true)}
+                              >
+                                结束进程树
+                              </button>
+                            )}
+                          </div>
+                        </section>
+                      ) : null
+                    }
+                  />
+                )}
+              </>
+            );
+          })()}
 
           {prefs.activeView === 'processes' && (
             <ProcessMonitorView
               apps={registry.apps}
               runtime={runtime}
               onRefresh={() => void transport.refreshRuntimeNow().then(setRuntime).catch(() => {})}
-              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onSelectApp={handleSelectAppIntro}
               onFocusApp={handleFocusApp}
               onGracefulCloseApp={handleGracefulCloseApp}
               onKillTreeApp={handleKillTreeApp}
@@ -745,7 +891,8 @@ export const App: React.FC<AppProps> = ({
               runtime={runtime}
               runtimeByApp={runtimeByApp}
               embeddedAppIds={embeddedAppIdSet}
-              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onSelectApp={handleSelectAppIntro}
+              onOpenEmbedded={handleOpenEmbedded}
               onLaunchApp={(id) => {
                 void transport
                   .launchApp(id, null)
@@ -863,7 +1010,7 @@ export const App: React.FC<AppProps> = ({
               const app = item.app;
               const rt = runtimeByApp[app.id];
               const isRunning = Boolean(rt && rt.instanceCount > 0);
-              updatePrefs({ selectedAppId: app.id, activeView: 'workbench' });
+              handleSelectAppIntro(app.id);
               if (app.kind === 'tauri_mcp') {
                 return;
               }
@@ -887,8 +1034,15 @@ export const App: React.FC<AppProps> = ({
               return;
             }
             switch (item.commandId) {
+              case 'view:manage':
+                handleOpenAppManager();
+                break;
               case 'view:workbench':
-                updatePrefs({ activeView: 'workbench' });
+                if (activeApp) {
+                  updatePrefs({ activeView: 'workbench' });
+                } else {
+                  handleOpenAppManager();
+                }
                 break;
               case 'view:processes':
                 updatePrefs({ activeView: 'processes' });
