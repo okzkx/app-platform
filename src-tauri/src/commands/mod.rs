@@ -4,7 +4,7 @@ use app_platform::detector::source_exe::SourceTargetInfo;
 use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
 use app_platform::model::{
     AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
-    LaunchProfile,
+    LaunchProfile, RuntimeOverviewSnapshot,
 };
 use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload};
 use tauri::State;
@@ -252,4 +252,20 @@ pub fn app_cancel_build(
 #[tauri::command]
 pub fn app_get_build_status(state: State<'_, AppState>, app_id: String) -> BuildJobSnapshot {
     state.service.get_build_status(&app_id)
+}
+
+#[tauri::command]
+pub fn process_get_snapshot(state: State<'_, AppState>) -> RuntimeOverviewSnapshot {
+    state.service.get_runtime_snapshot()
+}
+
+#[tauri::command]
+pub async fn process_refresh_now(
+    state: State<'_, AppState>,
+) -> Result<RuntimeOverviewSnapshot, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.refresh_runtime_now())
+        .await
+        .map_err(|e| format!("采集进程快照异常：{e}"))?
+        .map_err(|e| e.to_string())
 }

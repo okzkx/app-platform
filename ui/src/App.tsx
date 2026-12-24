@@ -12,12 +12,15 @@ import { defaultTransport, type AppPlatformTransport } from './transport';
 import {
   DEFAULT_PREFERENCES,
   DEFAULT_UI_ZOOM,
+  EMPTY_RUNTIME_OVERVIEW,
   UI_ZOOM_STEP,
   appKindLabel,
   clampUiZoom,
   type AppPreferences,
   type AppRegistryData,
+  type AppRuntimeSnapshot,
   type MainView,
+  type RuntimeOverviewSnapshot,
   type SidebarFilter,
   type SidebarSort,
   type ThemeId,
@@ -50,6 +53,7 @@ export const App: React.FC<AppProps> = ({
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
+  const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -76,7 +80,25 @@ export const App: React.FC<AppProps> = ({
 
   useEffect(() => {
     void loadBootstrap();
-  }, [loadBootstrap]);
+    void transport
+      .refreshRuntimeNow()
+      .then(setRuntime)
+      .catch(() => {});
+    const unsubRt = transport.subscribeRuntimeSnapshot((snap) => {
+      setRuntime(snap);
+    });
+    return () => {
+      unsubRt();
+    };
+  }, [loadBootstrap, transport]);
+
+  const runtimeByApp = useMemo(() => {
+    const map: Record<string, AppRuntimeSnapshot> = {};
+    for (const item of runtime.apps) {
+      map[item.appId] = item;
+    }
+    return map;
+  }, [runtime.apps]);
 
   // 同步文档主题与浏览器原生滚动条色板
   useEffect(() => {
@@ -267,7 +289,10 @@ export const App: React.FC<AppProps> = ({
         onSelectView={(v: MainView) => updatePrefs({ activeView: v })}
         onChangeTheme={(theme: ThemeId) => updatePrefs({ theme })}
         onChangeZoom={(uiZoom: number) => updatePrefs({ uiZoom })}
-        onRefresh={() => void loadBootstrap()}
+        onRefresh={() => {
+          void loadBootstrap();
+          void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+        }}
         onOpenAddModal={() => setAddModalOpen(true)}
         onMinimizeWindow={() => void hostBridge.minimizeWindow()}
         onToggleMaximizeWindow={() =>
@@ -284,11 +309,23 @@ export const App: React.FC<AppProps> = ({
             selectedAppId={activeApp?.id ?? null}
             filter={prefs.sidebarFilter}
             sort={prefs.sidebarSort}
+            runtimeByApp={runtimeByApp}
             onResizeWidth={(w) => setPrefs((p) => ({ ...p, sidebarWidth: w }))}
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
             onChangeSort={(sidebarSort: SidebarSort) => updatePrefs({ sidebarSort })}
             onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+            onQuickLaunch={(id) => {
+              void transport
+                .launchApp(id, null)
+                .then((inst) => {
+                  showToast(`已启动 (PID ${inst.pid})`, 'ok');
+                  void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+                })
+                .catch((e) =>
+                  showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                );
+            }}
             onTogglePin={(id) => void handleTogglePin(id)}
             onRemoveApp={(id, name) => void handleRemoveApp(id, name)}
             onOpenAddModal={() => setAddModalOpen(true)}
@@ -364,8 +401,10 @@ export const App: React.FC<AppProps> = ({
 
       <StatusBar
         totalApps={registry.apps.length}
-        runningApps={0}
-        embeddedApps={0}
+        runningApps={runtime.runningAppCount}
+        embeddedApps={runtime.embeddedAppCount}
+        totalProcesses={runtime.totalProcessCount}
+        totalMemoryBytes={runtime.totalMemoryBytes}
         uiZoom={prefs.uiZoom}
         dataDir={dataDir}
       />

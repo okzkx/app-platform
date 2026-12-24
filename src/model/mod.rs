@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod prefs;
+pub mod process;
 
 pub use app::{
     AppEntry, AppKind, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
@@ -10,4 +11,8 @@ pub use app::{
 pub use prefs::{
     AppPreferences, DisplayRect, ExitProcessPolicy, MainView, SafeWindowBounds, SidebarFilter,
     SidebarSort, ThemeId, clamp_ui_zoom, sanitize_window_bounds,
+};
+pub use process::{
+    AppRuntimeSnapshot, LaunchSource, ProcessActionResult, ProcessEventRecord, ProcessNodeDto,
+    RuntimeOverviewSnapshot, RuntimeStatus,
 };
