@@ -1,0 +1,13 @@
+//! `app-platform` 核心领域模型导出。
+
+pub mod app;
+pub mod prefs;
+
+pub use app::{
+    AppEntry, AppKind, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
+    LaunchProfile, McpMeta, PeMetadata, WorkSet,
+};
+pub use prefs::{
+    AppPreferences, DisplayRect, ExitProcessPolicy, MainView, SafeWindowBounds, SidebarFilter,
+    SidebarSort, ThemeId, clamp_ui_zoom, sanitize_window_bounds,
+};
