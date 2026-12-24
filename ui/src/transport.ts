@@ -17,6 +17,7 @@ import {
   type LaunchedInstance,
   type LogLineEvent,
   type LogSnapshot,
+  type ProcessActionResult,
   type RuntimeOverviewSnapshot,
   type SourceTargetInfo,
 } from './types';
@@ -66,6 +67,11 @@ export interface AppPlatformTransport {
   getBuildStatus(appId: string): Promise<BuildJobSnapshot>;
   getRuntimeSnapshot(): Promise<RuntimeOverviewSnapshot>;
   refreshRuntimeNow(): Promise<RuntimeOverviewSnapshot>;
+  focusAppWindow(appId: string): Promise<ProcessActionResult>;
+  gracefulCloseApp(appId: string, timeoutMs?: number | null): Promise<ProcessActionResult>;
+  killAppProcessTree(appId: string, targetPid?: number | null): Promise<ProcessActionResult>;
+  restartApp(appId: string, profileId?: string | null): Promise<ProcessActionResult>;
+  gracefulCloseBatch(appIds: string[]): Promise<ProcessActionResult[]>;
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void;
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
@@ -200,6 +206,35 @@ class TauriAppTransport implements AppPlatformTransport {
 
   refreshRuntimeNow(): Promise<RuntimeOverviewSnapshot> {
     return invoke<RuntimeOverviewSnapshot>('process_refresh_now');
+  }
+
+  focusAppWindow(appId: string): Promise<ProcessActionResult> {
+    return invoke<ProcessActionResult>('process_focus_window', { appId });
+  }
+
+  gracefulCloseApp(appId: string, timeoutMs?: number | null): Promise<ProcessActionResult> {
+    return invoke<ProcessActionResult>('process_graceful_close', {
+      appId,
+      timeoutMs: timeoutMs ?? null,
+    });
+  }
+
+  killAppProcessTree(appId: string, targetPid?: number | null): Promise<ProcessActionResult> {
+    return invoke<ProcessActionResult>('process_kill_tree', {
+      appId,
+      targetPid: targetPid ?? null,
+    });
+  }
+
+  restartApp(appId: string, profileId?: string | null): Promise<ProcessActionResult> {
+    return invoke<ProcessActionResult>('process_restart', {
+      appId,
+      profileId: profileId ?? null,
+    });
+  }
+
+  gracefulCloseBatch(appIds: string[]): Promise<ProcessActionResult[]> {
+    return invoke<ProcessActionResult[]>('process_graceful_close_batch', { appIds });
   }
 
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void {
@@ -426,6 +461,32 @@ class MemoryPreviewTransport implements AppPlatformTransport {
 
   async refreshRuntimeNow(): Promise<RuntimeOverviewSnapshot> {
     return structuredClone(EMPTY_RUNTIME_OVERVIEW);
+  }
+
+  async focusAppWindow(appId: string): Promise<ProcessActionResult> {
+    return { ok: true, appId, affectedPids: [], action: 'focus', message: '预览模式已唤出' };
+  }
+
+  async gracefulCloseApp(appId: string): Promise<ProcessActionResult> {
+    return { ok: true, appId, affectedPids: [], action: 'graceful_close', message: '预览模式已温和关闭' };
+  }
+
+  async killAppProcessTree(appId: string): Promise<ProcessActionResult> {
+    return { ok: true, appId, affectedPids: [], action: 'kill_tree', message: '预览模式已清理进程树' };
+  }
+
+  async restartApp(appId: string): Promise<ProcessActionResult> {
+    return { ok: true, appId, affectedPids: [], action: 'restart', message: '预览模式已重启' };
+  }
+
+  async gracefulCloseBatch(appIds: string[]): Promise<ProcessActionResult[]> {
+    return appIds.map((id) => ({
+      ok: true,
+      appId: id,
+      affectedPids: [],
+      action: 'graceful_close',
+      message: '预览模式已温和关闭',
+    }));
   }
 
   subscribeRuntimeSnapshot(): () => void {
