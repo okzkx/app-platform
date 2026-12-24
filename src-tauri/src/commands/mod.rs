@@ -1,0 +1,133 @@
+//! Tauri v2 薄命令转发层：全部业务逻辑委托给 `app_platform::service::AppPlatformService`。
+
+use app_platform::model::{AppEntry, AppPreferences, AppRegistryData, DetectedAppCandidate};
+use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload};
+use tauri::State;
+
+use crate::AppState;
+
+#[tauri::command]
+pub async fn app_bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.bootstrap())
+        .await
+        .map_err(|e| format!("初始化任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_list_registry(state: State<'_, AppState>) -> Result<AppRegistryData, String> {
+    state.service.list_registry().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_detect_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DetectedAppCandidate, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.detect_single_path(&path))
+        .await
+        .map_err(|e| format!("探测任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_scan_parent_dir(
+    state: State<'_, AppState>,
+    parent_dir: String,
+) -> Result<Vec<DetectedAppCandidate>, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.scan_parent_dir(&parent_dir))
+        .await
+        .map_err(|e| format!("批量扫描任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_add_from_path(
+    state: State<'_, AppState>,
+    path: String,
+    custom_name: Option<String>,
+    group: Option<String>,
+) -> Result<AddAppResult, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.add_app_from_path(&path, custom_name, group))
+        .await
+        .map_err(|e| format!("添加应用任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_add_batch(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    group: Option<String>,
+) -> Result<BatchAddResult, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.add_apps_batch(paths, group))
+        .await
+        .map_err(|e| format!("批量导入任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_update(
+    state: State<'_, AppState>,
+    entry: AppEntry,
+) -> Result<AppRegistryData, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_app(entry))
+        .await
+        .map_err(|e| format!("更新应用任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_remove(state: State<'_, AppState>, app_id: String) -> Result<AppRegistryData, String> {
+    state.service.remove_app(&app_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_toggle_pin(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<AppRegistryData, String> {
+    state.service.toggle_pin(&app_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_redetect(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<AddAppResult, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.redetect_app(&app_id))
+        .await
+        .map_err(|e| format!("重检任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_get_preferences(state: State<'_, AppState>) -> Result<AppPreferences, String> {
+    state.service.get_preferences().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_save_preferences(
+    state: State<'_, AppState>,
+    prefs: AppPreferences,
+) -> Result<AppPreferences, String> {
+    state
+        .service
+        .save_preferences(prefs)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_open_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    state
+        .service
+        .open_in_explorer(&path)
+        .map_err(|e| e.to_string())
+}
