@@ -4,15 +4,15 @@ kind: step
 id: 4
 title: Tauri应用右侧统一MCP内嵌引擎与接入规范
 milestone: M4
-status: planned
-status_label: 已立案待开工
+status: in_progress
+status_label: 施工中
 summary: 落地全平台唯一且统一的 Tauri 右侧直显机制：在纯 Rust 核心原生实现 SEP-1865 MCP App 宿主，让本机双宿 Tauri 与本地 MCP 插件左侧一点右侧零损直显、同步主题与保活秒切，并为自有源码 Tauri 提供最小接入规范与一键重检
 updated_at: "2026-12-24"
 ---
 
 # 步骤 4：Tauri 应用右侧统一 MCP 内嵌引擎与接入规范
 
-> 状态：**⬜ 待开工（2026-12-24 已立案）** ｜ 对应[执行路线图](../学习目标实现步骤.md)
+> 状态：**🚧 施工中（2026-12-24 已启动）** ｜ 对应[执行路线图](../学习目标实现步骤.md)
 
 实现平台最核心的亮点体验——**「左侧点击一个 Tauri 应用，右侧直接显示应用打开后的完整内容，就像 Antigravity 里的 Global 插件」**。本步骤统一收口为单一标准协议——**原生 SEP-1865 MCP App 宿主**，既能让本机已有的 8 个主力双宿 Tauri / MCP 应用（`projects-mgr`、`agent-mgr`、`agy-scenes`、`dsh_dashboard`、`agy-art-studio`、`agy-steps`、`agy-git`、`agy-files`）开箱零损直显，也为自有源码纯 Tauri 应用（如 `feishu-claude-app`）沉淀清晰的最小 MCP 接入规范与检测引导，改一次同时通吃 `app-platform` 与 Antigravity。
 
