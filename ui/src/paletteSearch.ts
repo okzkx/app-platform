@@ -163,7 +163,7 @@ export function buildPaletteItems(
 
     let actionHint = '回车：一键启动';
     if (app.kind === 'tauri_mcp') {
-      actionHint = isEmbedded ? '回车：秒切右侧画布' : '回车：右侧 MCP 直显';
+      actionHint = isEmbedded ? '回车：查看介绍（右侧已保活）' : '回车：查看应用介绍';
     } else if (isRunning) {
       actionHint = '回车：置顶唤出窗口';
     }

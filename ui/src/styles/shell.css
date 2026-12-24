@@ -1627,11 +1627,17 @@
   gap: 8px;
 }
 
-.ap-root .ap-embed-expand-pill {
+.ap-root .ap-embed-expand-group {
   position: absolute;
   top: 6px;
   right: 10px;
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ap-root .ap-embed-expand-pill {
   height: 22px;
   padding: 0 9px;
   border-radius: 99px;
@@ -2350,6 +2356,382 @@
   background: var(--bg-surface);
   border-color: var(--border);
   color: var(--fg-primary);
+}
+
+/* ===== 应用介绍 README 暖纸阅读排版 ===== */
+.ap-root .ap-btn-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: #6ee7b7;
+  box-shadow: 0 0 0 2px rgba(110, 231, 183, 0.25);
+  flex-shrink: 0;
+}
+
+.ap-root .ap-readme-note-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-readme-placeholder {
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+
+.ap-root .ap-readme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px 22px;
+}
+
+.ap-root .ap-readme-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ap-root .ap-readme-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-readme-head-meta strong {
+  color: var(--fg-primary);
+  font-size: 12.5px;
+}
+
+.ap-root .ap-readme-date {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.ap-root .ap-readme-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ap-root .ap-readme-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ap-root .ap-readme-fallback-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-readme-fallback-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+.ap-root .ap-readme-fallback-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  line-height: 1.6;
+}
+
+.ap-root .ap-readme-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.ap-root .ap-readme-meta-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.ap-root .ap-meta-label {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.ap-root .ap-md-plain {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.ap-root .ap-md {
+  color: var(--fg-primary);
+  font-size: 13.5px;
+  line-height: 1.72;
+  user-select: text;
+  word-break: break-word;
+}
+
+.ap-root .ap-md > :first-child {
+  margin-top: 0;
+}
+
+.ap-root .ap-md > :last-child {
+  margin-bottom: 0;
+}
+
+.ap-root .ap-md h1,
+.ap-root .ap-md h2,
+.ap-root .ap-md h3,
+.ap-root .ap-md h4 {
+  color: var(--fg-primary);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin: 1.25em 0 0.55em;
+}
+
+.ap-root .ap-md h1 {
+  font-size: 20px;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ap-root .ap-md h2 {
+  font-size: 16.5px;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ap-root .ap-md h3 {
+  font-size: 14.5px;
+}
+
+.ap-root .ap-md h4 {
+  font-size: 13.5px;
+}
+
+.ap-root .ap-md p {
+  margin: 0.65em 0;
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-md ul,
+.ap-root .ap-md ol {
+  margin: 0.6em 0;
+  padding-left: 1.55em;
+}
+
+.ap-root .ap-md li {
+  margin: 0.32em 0;
+}
+
+.ap-root .ap-md li > p {
+  margin: 0.25em 0;
+}
+
+.ap-root .ap-md blockquote {
+  margin: 0.85em 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--accent) 5.5%, var(--bg-canvas));
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-md blockquote > :first-child {
+  margin-top: 0;
+}
+
+.ap-root .ap-md blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.ap-root .ap-md hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.2em 0;
+}
+
+.ap-root .ap-md code {
+  font-family: var(--font-code);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--inline-code-bg);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-md-code-card {
+  margin: 0.9em 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.ap-root .ap-md-code-header {
+  height: 29px;
+  padding: 0 10px;
+  background: var(--code-header-bg);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ap-root .ap-md-code-lang {
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-transform: lowercase;
+}
+
+.ap-root .ap-md-code-copy {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ap-root .ap-md-code-copy:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ap-root .ap-md-code-pre {
+  margin: 0;
+  padding: 11px 13px;
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.ap-root .ap-md-code-pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+.ap-root .ap-md-table-wrap {
+  margin: 0.9em 0;
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.ap-root .ap-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.ap-root .ap-md th,
+.ap-root .ap-md td {
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ap-root .ap-md th {
+  background: var(--bg-canvas);
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-md tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ap-root .ap-md a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.ap-root .ap-md a:hover {
+  border-bottom-color: var(--accent);
+}
+
+.ap-root .ap-md a.ap-md-badge-link,
+.ap-root .ap-md .ap-md-img-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  margin: 2px 4px 2px 0;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ap-root .ap-md a.ap-md-badge-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ap-root .ap-md .ap-md-img {
+  display: block;
+  max-width: 100%;
+  max-height: 460px;
+  object-fit: contain;
+  margin: 10px 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+}
+
+.ap-root .ap-md .ap-md-img.is-loading {
+  min-width: 160px;
+  min-height: 80px;
+  opacity: 0.45;
+}
+
+.ap-root .ap-md .ap-md-img.is-missing {
+  display: none;
+}
+
+.ap-root .ap-md .ap-md-raw-html,
+.ap-root .ap-md .ap-md-blocked-link {
+  color: var(--fg-muted);
+  font-family: var(--font-code);
+  font-size: 11.5px;
 }
 
 /* 130% 原生缩放与窄宽屏防挤压保护（顶栏减负后仅极窄窗口才折叠辅助文字） */

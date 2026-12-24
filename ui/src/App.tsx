@@ -3,7 +3,10 @@ import { AddAppModal } from './components/AddAppModal';
 import { AppSidebar } from './components/AppSidebar';
 import { CommandCardView } from './components/CommandCardView';
 import { EditAppModal } from './components/EditAppModal';
-import { EmbeddedMcpHostView } from './components/EmbeddedMcpHostView';
+import {
+  EmbeddedMcpHostView,
+  type EmbeddedMcpHostHandle,
+} from './components/EmbeddedMcpHostView';
 import { IconPlus } from './components/Icons';
 import { McpGuideModal } from './components/McpGuideModal';
 import { OverviewView } from './components/OverviewView';
@@ -80,6 +83,8 @@ export const App: React.FC<AppProps> = ({
   });
   const [busyWorkSetId, setBusyWorkSetId] = useState<string | null>(null);
   const [embeddedAppIds, setEmbeddedAppIds] = useState<string[]>([]);
+  const [activeEmbeddedAppId, setActiveEmbeddedAppId] = useState<string | null>(null);
+  const embedHostRef = useRef<EmbeddedMcpHostHandle>(null);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
   const [confirmKillActive, setConfirmKillActive] = useState(false);
@@ -395,8 +400,34 @@ export const App: React.FC<AppProps> = ({
     );
   };
 
+  const handleSelectAppIntro = useCallback(
+    (appId: string) => {
+      setActiveEmbeddedAppId(null);
+      updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+    },
+    [updatePrefs],
+  );
+
+  const handleOpenEmbedded = useCallback(
+    (appId: string) => {
+      updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+      setActiveEmbeddedAppId(appId);
+    },
+    [updatePrefs],
+  );
+
+  const handleBackToIntro = useCallback(() => {
+    setActiveEmbeddedAppId(null);
+  }, []);
+
   const handleRemoveApp = async (appId: string, name: string) => {
     try {
+      if (embeddedAppIdSet.has(appId) || activeEmbeddedAppId === appId) {
+        await embedHostRef.current?.stopSession(appId, name);
+      }
+      if (activeEmbeddedAppId === appId) {
+        setActiveEmbeddedAppId(null);
+      }
       const next = await transport.removeApp(appId);
       setRegistry(next);
       if (prefs.selectedAppId === appId) {
@@ -564,7 +595,8 @@ export const App: React.FC<AppProps> = ({
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
             onChangeSort={(sidebarSort: SidebarSort) => updatePrefs({ sidebarSort })}
-            onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+            onSelectApp={handleSelectAppIntro}
+            onQuickEmbed={handleOpenEmbedded}
             onQuickLaunch={(id) => {
               void transport
                 .launchApp(id, null)
@@ -585,151 +617,177 @@ export const App: React.FC<AppProps> = ({
         )}
 
         <main className="ap-main">
-          <EmbeddedMcpHostView
-            activeApp={activeApp}
-            visible={prefs.activeView === 'workbench' && activeApp?.kind === 'tauri_mcp'}
-            themeId={prefs.theme}
-            keepaliveLimit={prefs.mcpKeepaliveLimit}
-            transport={transport}
-            onNotify={showToast}
-            onEmbeddedIdsChange={setEmbeddedAppIds}
-            onRefreshRuntime={refreshRuntimeSafe}
-          />
+          {(() => {
+            const showingEmbedded =
+              prefs.activeView === 'workbench' &&
+              Boolean(
+                activeApp &&
+                  activeApp.kind === 'tauri_mcp' &&
+                  activeEmbeddedAppId === activeApp.id,
+              );
+            return (
+              <>
+                <EmbeddedMcpHostView
+                  ref={embedHostRef}
+                  targetApp={showingEmbedded ? activeApp : null}
+                  visible={showingEmbedded}
+                  themeId={prefs.theme}
+                  keepaliveLimit={prefs.mcpKeepaliveLimit}
+                  transport={transport}
+                  onNotify={showToast}
+                  onEmbeddedIdsChange={setEmbeddedAppIds}
+                  onRefreshRuntime={refreshRuntimeSafe}
+                  onBackToIntro={handleBackToIntro}
+                />
 
-          {prefs.activeView === 'workbench' && !activeApp && (
-            <section className="ap-empty-hero">
-              <h2>欢迎使用 app-platform 本地应用聚合工作台</h2>
-              <p>
-                把电脑里散落的带源码 EXE 工程、遵循 SEP-1865 MCP App 协议的 Tauri
-                工具和普通无源码软件统一收拢到这一个窗口里，一键拉起、右侧直显、运行态实时可控。
-              </p>
-              <div className="ap-feature-grid">
-                <div className="ap-feature-item">
-                  <strong>源码 EXE 工程</strong>
-                  <span>导入如 F:\okzkx\bevy，自动识别 target\release\ash_renderer.exe。</span>
-                </div>
-                <div className="ap-feature-item">
-                  <strong>Tauri / MCP 直显</strong>
-                  <span>识别 mcp_config.json，后续步骤将在右侧像 AGY Global 一样无缝运行。</span>
-                </div>
-                <div className="ap-feature-item">
-                  <strong>普通桌面软件</strong>
-                  <span>只读扫描如 Program Files\Everything，自动筛掉卸载程序锁定主入口。</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="ap-btn ap-btn-primary"
-                style={{ marginTop: 4 }}
-                onClick={() => setAddModalOpen(true)}
-              >
-                <IconPlus size={13} />
-                <span>添加本地应用或批量扫描目录</span>
-              </button>
-            </section>
-          )}
-
-          {prefs.activeView === 'workbench' && activeApp && activeApp.kind !== 'tauri_mcp' && (
-            <CommandCardView
-              app={activeApp}
-              transport={transport}
-              onEditApp={() => setEditingApp(activeApp)}
-              onRedetect={() => void handleRedetect(activeApp.id)}
-              onRegistryChanged={setRegistry}
-              onNotify={showToast}
-              onOpenMcpGuide={() => setMcpGuideOpen(true)}
-              extraRuntimeSlot={
-                runtimeByApp[activeApp.id] &&
-                runtimeByApp[activeApp.id].totalProcessCount > 0 ? (
-                  <section
-                    className="ap-card"
-                    style={{
-                      padding: '11px 16px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="ap-badge is-ok ap-mono">
-                        运行中 · {runtimeByApp[activeApp.id].totalProcessCount} 进程
-                      </span>
-                      <span className="ap-mono" style={{ fontSize: 12 }}>
-                        内存 {formatMemoryMb(runtimeByApp[activeApp.id].totalMemoryBytes)}
-                      </span>
-                      <span className="ap-mono" style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>
-                        CPU {runtimeByApp[activeApp.id].totalCpuPercent.toFixed(1)}%
-                      </span>
-                      <span className="ap-mono" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
-                        时长 {formatUptime(runtimeByApp[activeApp.id].earliestStartedAt)}
-                      </span>
+                {prefs.activeView === 'workbench' && !activeApp && (
+                  <section className="ap-empty-hero">
+                    <h2>欢迎使用 app-platform 本地应用聚合工作台</h2>
+                    <p>
+                      把电脑里散落的带源码 EXE 工程、遵循 SEP-1865 MCP App 协议的 Tauri
+                      工具和普通无源码软件统一收拢到这一个窗口里，一键拉起、右侧直显、运行态实时可控。
+                    </p>
+                    <div className="ap-feature-grid">
+                      <div className="ap-feature-item">
+                        <strong>源码 EXE 工程</strong>
+                        <span>导入如 F:\okzkx\bevy，自动识别 target\release\ash_renderer.exe。</span>
+                      </div>
+                      <div className="ap-feature-item">
+                        <strong>Tauri / MCP 直显</strong>
+                        <span>点击应用查看 README 介绍，点击专门的「右侧直显」按钮按需拉起画布。</span>
+                      </div>
+                      <div className="ap-feature-item">
+                        <strong>普通桌面软件</strong>
+                        <span>只读扫描如 Program Files\Everything，自动筛掉卸载程序锁定主入口。</span>
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleFocusApp(activeApp.id)}
-                      >
-                        唤出窗口
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleGracefulCloseApp(activeApp.id)}
-                      >
-                        温和关闭
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleRestartApp(activeApp.id)}
-                      >
-                        重启
-                      </button>
-                      {confirmKillActive ? (
-                        <>
-                          <button
-                            type="button"
-                            className="ap-btn ap-btn-danger ap-btn-sm"
-                            onClick={() => {
-                              setConfirmKillActive(false);
-                              void handleKillTreeApp(activeApp.id, null);
-                            }}
-                          >
-                            确认强杀进程树
-                          </button>
-                          <button
-                            type="button"
-                            className="ap-btn ap-btn-sm"
-                            onClick={() => setConfirmKillActive(false)}
-                          >
-                            取消
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ap-btn ap-btn-danger ap-btn-sm"
-                          onClick={() => setConfirmKillActive(true)}
-                        >
-                          结束进程树
-                        </button>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-primary"
+                      style={{ marginTop: 4 }}
+                      onClick={() => setAddModalOpen(true)}
+                    >
+                      <IconPlus size={13} />
+                      <span>添加本地应用或批量扫描目录</span>
+                    </button>
                   </section>
-                ) : null
-              }
-            />
-          )}
+                )}
+
+                {prefs.activeView === 'workbench' && activeApp && !showingEmbedded && (
+                  <CommandCardView
+                    app={activeApp}
+                    transport={transport}
+                    isEmbeddedActive={embeddedAppIdSet.has(activeApp.id)}
+                    onOpenEmbedded={
+                      activeApp.kind === 'tauri_mcp'
+                        ? () => handleOpenEmbedded(activeApp.id)
+                        : undefined
+                    }
+                    onStopEmbedded={
+                      activeApp.kind === 'tauri_mcp' && embeddedAppIdSet.has(activeApp.id)
+                        ? () => void embedHostRef.current?.stopSession(activeApp.id, activeApp.name)
+                        : undefined
+                    }
+                    onEditApp={() => setEditingApp(activeApp)}
+                    onRedetect={() => void handleRedetect(activeApp.id)}
+                    onRegistryChanged={setRegistry}
+                    onNotify={showToast}
+                    onOpenMcpGuide={() => setMcpGuideOpen(true)}
+                    extraRuntimeSlot={
+                      runtimeByApp[activeApp.id] &&
+                      runtimeByApp[activeApp.id].totalProcessCount > 0 ? (
+                        <section
+                          className="ap-card"
+                          style={{
+                            padding: '11px 16px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className="ap-badge is-ok ap-mono">
+                              运行中 · {runtimeByApp[activeApp.id].totalProcessCount} 进程
+                            </span>
+                            <span className="ap-mono" style={{ fontSize: 12 }}>
+                              内存 {formatMemoryMb(runtimeByApp[activeApp.id].totalMemoryBytes)}
+                            </span>
+                            <span className="ap-mono" style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>
+                              CPU {runtimeByApp[activeApp.id].totalCpuPercent.toFixed(1)}%
+                            </span>
+                            <span className="ap-mono" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                              时长 {formatUptime(runtimeByApp[activeApp.id].earliestStartedAt)}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-sm"
+                              onClick={() => void handleFocusApp(activeApp.id)}
+                            >
+                              唤出窗口
+                            </button>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-sm"
+                              onClick={() => void handleGracefulCloseApp(activeApp.id)}
+                            >
+                              温和关闭
+                            </button>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-sm"
+                              onClick={() => void handleRestartApp(activeApp.id)}
+                            >
+                              重启
+                            </button>
+                            {confirmKillActive ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-danger ap-btn-sm"
+                                  onClick={() => {
+                                    setConfirmKillActive(false);
+                                    void handleKillTreeApp(activeApp.id, null);
+                                  }}
+                                >
+                                  确认强杀进程树
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-sm"
+                                  onClick={() => setConfirmKillActive(false)}
+                                >
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ap-btn ap-btn-danger ap-btn-sm"
+                                onClick={() => setConfirmKillActive(true)}
+                              >
+                                结束进程树
+                              </button>
+                            )}
+                          </div>
+                        </section>
+                      ) : null
+                    }
+                  />
+                )}
+              </>
+            );
+          })()}
 
           {prefs.activeView === 'processes' && (
             <ProcessMonitorView
               apps={registry.apps}
               runtime={runtime}
               onRefresh={() => void transport.refreshRuntimeNow().then(setRuntime).catch(() => {})}
-              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onSelectApp={handleSelectAppIntro}
               onFocusApp={handleFocusApp}
               onGracefulCloseApp={handleGracefulCloseApp}
               onKillTreeApp={handleKillTreeApp}
@@ -745,7 +803,8 @@ export const App: React.FC<AppProps> = ({
               runtime={runtime}
               runtimeByApp={runtimeByApp}
               embeddedAppIds={embeddedAppIdSet}
-              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onSelectApp={handleSelectAppIntro}
+              onOpenEmbedded={handleOpenEmbedded}
               onLaunchApp={(id) => {
                 void transport
                   .launchApp(id, null)
@@ -863,7 +922,7 @@ export const App: React.FC<AppProps> = ({
               const app = item.app;
               const rt = runtimeByApp[app.id];
               const isRunning = Boolean(rt && rt.instanceCount > 0);
-              updatePrefs({ selectedAppId: app.id, activeView: 'workbench' });
+              handleSelectAppIntro(app.id);
               if (app.kind === 'tauri_mcp') {
                 return;
               }

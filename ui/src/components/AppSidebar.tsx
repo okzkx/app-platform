@@ -9,6 +9,7 @@ import {
 } from '../types';
 import {
   IconCheck,
+  IconEmbed,
   IconPin,
   IconPinFilled,
   IconPlay,
@@ -32,6 +33,7 @@ interface AppSidebarProps {
   onChangeFilter: (filter: SidebarFilter) => void;
   onChangeSort: (sort: SidebarSort) => void;
   onSelectApp: (appId: string) => void;
+  onQuickEmbed?: (appId: string) => void;
   onQuickLaunch?: (appId: string) => void;
   onQuickFocus?: (appId: string) => void;
   onQuickClose?: (appId: string) => void;
@@ -81,6 +83,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onChangeFilter,
   onChangeSort,
   onSelectApp,
+  onQuickEmbed,
   onQuickLaunch,
   onQuickFocus,
   onQuickClose,
@@ -365,6 +368,17 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     </span>
 
                     <div className="ap-card-actions" onClick={(e) => e.stopPropagation()}>
+                      {app.kind === 'tauri_mcp' && onQuickEmbed && (
+                        <button
+                          type="button"
+                          className="ap-pc-act-btn"
+                          onClick={() => onQuickEmbed(app.id)}
+                          title={isEmbedded ? '切入右侧直显画布' : '右侧直显打开'}
+                          aria-label={`右侧直显 ${app.name}`}
+                        >
+                          <IconEmbed size={11} />
+                        </button>
+                      )}
                       {!isRunning && app.kind !== 'tauri_mcp' && onQuickLaunch && (
                         <button
                           type="button"

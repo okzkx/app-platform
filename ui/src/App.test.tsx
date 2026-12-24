@@ -446,7 +446,7 @@ describe('App workbench shell', () => {
     expect(screen.getByRole('tab', { name: '外观与缩放' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('mounts embedded MCP iframe on selecting tauri_mcp app and keeps it alive when switching away', async () => {
+  it('shows README intro on selecting tauri_mcp app without auto-launching MCP, and mounts iframe only via explicit button', async () => {
     const { transport, hostBridge } = createMockHarness(1.0);
     render(<App transport={transport} hostBridge={hostBridge} />);
 
@@ -454,14 +454,31 @@ describe('App workbench shell', () => {
       expect(screen.getByText('Projects Mgr')).toBeInTheDocument();
     });
 
-    // 点击 MCP 应用触发懒启动并挂载右侧 iframe
+    // 点击 MCP 应用列表项时只展示 README 应用介绍，绝不自动拉起 MCP 服务
     fireEvent.click(screen.getByText('Projects Mgr'));
+    await waitFor(() => {
+      expect(transport.getAppReadme).toHaveBeenCalledWith('app_pm');
+      expect(screen.getByText(/这是从 README.md 渲染的应用介绍内容/)).toBeInTheDocument();
+    });
+    expect(transport.mcpEnsureStarted).not.toHaveBeenCalled();
+    expect(screen.queryByTitle('Projects Mgr (SEP-1865 MCP App)')).not.toBeInTheDocument();
+
+    // 只有点击专门的「右侧直显」按钮时才启动 MCP 服务并挂载右侧画布
+    fireEvent.click(screen.getByRole('button', { name: '右侧直显' }));
     await waitFor(() => {
       expect(transport.mcpEnsureStarted).toHaveBeenCalledWith('app_pm');
       expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
     });
 
-    // 切回普通源码应用时 iframe 仍保活留在 DOM 中（仅隐藏不卸载）
+    // 点顶沿「应用介绍」返回按钮可切回介绍页，同时 iframe 仍在 DOM 保活不卸载
+    fireEvent.click(screen.getByRole('button', { name: '应用介绍' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '进入右侧直显' })).toBeInTheDocument();
+    });
+    expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
+    expect(transport.mcpEnsureStarted).toHaveBeenCalledTimes(1);
+
+    // 切回普通源码应用时 iframe 仍保活留在 DOM 中，不触发重复启动
     fireEvent.click(screen.getByText('bevy (ash_renderer)'));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();

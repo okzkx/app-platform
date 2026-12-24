@@ -16,6 +16,7 @@ interface OverviewViewProps {
   runtimeByApp: Record<string, AppRuntimeSnapshot>;
   embeddedAppIds: Set<string>;
   onSelectApp: (appId: string) => void;
+  onOpenEmbedded?: (appId: string) => void;
   onLaunchApp: (appId: string) => void;
   onFocusApp: (appId: string) => void;
   onGracefulCloseApp: (appId: string) => void;
@@ -35,6 +36,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   runtimeByApp,
   embeddedAppIds,
   onSelectApp,
+  onOpenEmbedded,
   onLaunchApp,
   onFocusApp,
   onGracefulCloseApp,
@@ -328,9 +330,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             <button
                               type="button"
                               className="ap-btn ap-ov-action-btn ap-btn-sm"
-                              onClick={() => onSelectApp(app.id)}
+                              onClick={() =>
+                                onOpenEmbedded ? onOpenEmbedded(app.id) : onSelectApp(app.id)
+                              }
                             >
-                              <span>{isEmbedded ? '切入右侧画布' : '右侧内嵌打开'}</span>
+                              <span>{isEmbedded ? '切入右侧直显' : '右侧直显'}</span>
                             </button>
                           ) : isRunning ? (
                             <>
@@ -365,7 +369,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             style={{ marginLeft: 'auto' }}
                             onClick={() => onSelectApp(app.id)}
                           >
-                            详情
+                            介绍
                           </button>
                         </div>
                       </div>
