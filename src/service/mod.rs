@@ -13,10 +13,12 @@ use crate::detector::source_exe::{
     SourceTargetInfo, check_source_freshness, discover_source_targets,
 };
 use crate::detector::{candidate_to_entry, detect_path, scan_parent_directory};
-use crate::launcher::{AppLauncher, LaunchedInstance, LogEventCallback, LogSnapshot};
+use crate::launcher::{
+    AppLauncher, BuildJobSnapshot, BuildRunner, LaunchedInstance, LogEventCallback, LogSnapshot,
+};
 use crate::model::{
-    AppEntry, AppPreferences, AppRegistryData, DetectedAppCandidate, FreshnessInfo, LaunchProfile,
-    WorkSet,
+    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
+    LaunchProfile, WorkSet,
 };
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
@@ -53,6 +55,7 @@ pub struct BatchAddResult {
 pub struct AppPlatformService {
     store: Arc<RegistryStore>,
     launcher: AppLauncher,
+    builder: BuildRunner,
 }
 
 impl AppPlatformService {
@@ -61,6 +64,7 @@ impl AppPlatformService {
         Ok(Self {
             store: Arc::new(store),
             launcher: AppLauncher::new(),
+            builder: BuildRunner::new(),
         })
     }
 
@@ -426,6 +430,28 @@ impl AppPlatformService {
             Path::new(&app.root_path),
             Path::new(&exe),
         ))
+    }
+
+    pub fn start_build(
+        &self,
+        app_id: &str,
+        override_cfg: Option<BuildConfig>,
+    ) -> Result<BuildJobSnapshot> {
+        let reg = self.store.load_registry()?;
+        let app = reg
+            .apps
+            .into_iter()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        self.builder.start_build(&app, override_cfg, &self.launcher)
+    }
+
+    pub fn cancel_build(&self, app_id: &str) -> Result<BuildJobSnapshot> {
+        self.builder.cancel_build(app_id, &self.launcher)
+    }
+
+    pub fn get_build_status(&self, app_id: &str) -> BuildJobSnapshot {
+        self.builder.get_status(app_id)
     }
 
     /// 在 Windows 资源管理器中定位文件或打开目录（附带防黑窗标记）。

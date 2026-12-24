@@ -1,9 +1,10 @@
 //! Tauri v2 薄命令转发层：全部业务逻辑委托给 `app_platform::service::AppPlatformService`。
 
 use app_platform::detector::source_exe::SourceTargetInfo;
-use app_platform::launcher::{LaunchedInstance, LogSnapshot};
+use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
 use app_platform::model::{
-    AppEntry, AppPreferences, AppRegistryData, DetectedAppCandidate, FreshnessInfo, LaunchProfile,
+    AppEntry, AppPreferences, AppRegistryData, BuildConfig, DetectedAppCandidate, FreshnessInfo,
+    LaunchProfile,
 };
 use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload};
 use tauri::State;
@@ -223,4 +224,32 @@ pub async fn app_check_freshness(
         .await
         .map_err(|e| format!("检查源码新鲜度异常：{e}"))?
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_start_build(
+    state: State<'_, AppState>,
+    app_id: String,
+    override_cfg: Option<BuildConfig>,
+) -> Result<BuildJobSnapshot, String> {
+    state
+        .service
+        .start_build(&app_id, override_cfg)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_cancel_build(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<BuildJobSnapshot, String> {
+    state
+        .service
+        .cancel_build(&app_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn app_get_build_status(state: State<'_, AppState>, app_id: String) -> BuildJobSnapshot {
+    state.service.get_build_status(&app_id)
 }

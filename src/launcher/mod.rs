@@ -1,5 +1,9 @@
 //! 纯 Rust 安全应用启动执行器与受管进程 `stdout`/`stderr` 环形日志缓冲（每应用上限 5000 行防内存膨胀）。
 
+pub mod builder;
+
+pub use builder::{BuildJobSnapshot, BuildJobState, BuildRunner, kill_pid_tree};
+
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::Path;

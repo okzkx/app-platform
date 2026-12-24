@@ -90,6 +90,9 @@ pub fn run(opts: CliOptions) {
             commands::app_set_active_profile,
             commands::app_discover_targets,
             commands::app_check_freshness,
+            commands::app_start_build,
+            commands::app_cancel_build,
+            commands::app_get_build_status,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
