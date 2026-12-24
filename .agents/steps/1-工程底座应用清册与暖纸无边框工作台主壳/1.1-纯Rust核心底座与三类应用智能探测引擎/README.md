@@ -4,15 +4,15 @@ kind: segment
 id: "1.1"
 step: 1
 title: 纯Rust核心底座与三类应用智能探测引擎
-status: planned
-status_label: 待开工
+status: completed
+status_label: 收官
 summary: 搭建 Tauri v2 + 纯 Rust 核心分层工程骨架、私有数据目录原子持久化清册、三类应用自动探测引擎与 Windows 图标缓存，为工作台主壳和后续运行/内嵌模块打好零耦合底座
 plan_doc: ../施工计划：应用聚合平台总体架构与首期底座.md
 ---
 
 # 1.1 纯 Rust 核心底座与三类应用智能探测引擎
 
-> 状态：**⬜ 待开工（2026-12-24 已立案）** ｜ 上级：[步骤 1：工程底座、应用清册与暖纸无边框工作台主壳](../README.md)
+> 状态：**✅ 收官（2026-12-24 已验收）** ｜ 上级：[步骤 1：工程底座、应用清册与暖纸无边框工作台主壳](../README.md)
 
 ## 计划
 
@@ -33,16 +33,16 @@ plan_doc: ../施工计划：应用聚合平台总体架构与首期底座.md
 
 ## 结果
 
-尚未开工（2026-12-24 已立案）。
+已于 2026-12-24 完成全部 4 个小步骤并通过整段回归：`app-platform` 纯 Rust 核心库零 Tauri 耦合，`check:arch`、`tsc --noEmit`、`vite build`、`cargo clippy --workspace --all-targets -- -D warnings`（零警告）与 `cargo test --workspace`（13 项单测全绿，实测准确识别 `F:\okzkx\bevy`、`C:\Program Files\Everything`、`projects-mgr`、`feishu-claude-app` 并提取缓存真实 Windows PE 图标与版本信息）全部通过。
 
 ## 任务与记录
 
 | 编号 | 打算做什么 | 结果 | 记录 |
 |---|---|---|---|
-| 1.1.1 | 搭建 Rust Workspace（纯 Rust 核心库 + `src-tauri` 薄壳）与 `ui/` React/TypeScript/Vite 工程骨架，配齐端口锁定与架构零耦合检查 | 尚未开工 | 待开工 |
-| 1.1.2 | 实现应用清册与偏好设置模型及 `%LOCALAPPDATA%\app-platform\` 原子落盘（含 `.bak` 恢复、路径去重与规范化越界拦截） | 尚未开工 | 待开工 |
-| 1.1.3 | 实现三类四态应用智能探测引擎与父目录批量扫描，实测准确区分 `F:\okzkx\bevy`、`C:\Program Files\Everything`、已接 MCP 的 Tauri/插件与未接 MCP 的 Tauri 源码 | 尚未开工 | 待开工 |
-| 1.1.4 | 实现 Windows `.exe` 图标与版本元数据提取缓存，暴露第一批 Tauri 薄命令并补齐纯 Rust 单测 | 尚未开工 | 待开工 |
+| 1.1.1 | 搭建 Rust Workspace（纯 Rust 核心库 + `src-tauri` 薄壳）与 `ui/` React/TypeScript/Vite 工程骨架，配齐端口锁定与架构零耦合检查 | 已完成：建立双成员 Cargo Workspace、Vite `1426` 锁定端口、暖纸墨蓝应用图标及 `check-arch.mjs` 自动架构红线校验 | `bb5680d` |
+| 1.1.2 | 实现应用清册与偏好设置模型及 `%LOCALAPPDATA%\app-platform\` 原子落盘（含 `.bak` 恢复、路径去重与规范化越界拦截） | 已完成：落盘四态应用清册、启动方案、工作集、偏好模型与临时文件原子替换 + `.bak` 自愈和越界拦截 | `172d0cb` |
+| 1.1.3 | 实现三类四态应用智能探测引擎与父目录批量扫描，实测准确区分 `F:\okzkx\bevy`、`C:\Program Files\Everything`、已接 MCP 的 Tauri/插件与未接 MCP 的 Tauri 源码 | 已完成：支持目录/`.exe`/`.lnk` 识别与父目录批量扫描，实测四类本机真实样本全部准确归类且只读无写入 | `4c2a292` |
+| 1.1.4 | 实现 Windows `.exe` 图标与版本元数据提取缓存，暴露第一批 Tauri 薄命令并补齐纯 Rust 单测 | 已完成：提取并缓存 PNG 图标与 PE 版本元数据，落地 `AppPlatformService` 与首批 Tauri 薄转发命令，13 项单测全绿 | `9fa9011` |
 
 ## 详细材料
 

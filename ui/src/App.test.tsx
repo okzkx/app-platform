@@ -1,0 +1,177 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { HostBridge } from './host/types';
+import type { AppPlatformTransport } from './transport';
+import { DEFAULT_PREFERENCES, type AppPreferences, type AppRegistryData } from './types';
+
+function createMockHarness(initialZoom = 1.3) {
+  let registry: AppRegistryData = {
+    schemaVersion: 1,
+    apps: [
+      {
+        id: 'app_bevy',
+        name: 'bevy (ash_renderer)',
+        originalName: 'bevy (ash_renderer)',
+        kind: 'source_exe',
+        rootPath: 'F:\\okzkx\\bevy',
+        entryPath: 'F:\\okzkx\\bevy\\target\\release\\ash_renderer.exe',
+        candidateExes: ['F:\\okzkx\\bevy\\target\\release\\ash_renderer.exe'],
+        profiles: [],
+        peMeta: {},
+        group: '源码工程',
+        tags: [],
+        note: '',
+        pinned: false,
+        addedAt: 1000,
+      },
+    ],
+    groups: ['默认分组', '源码工程', '桌面工具', '效率插件'],
+    workSets: [],
+  };
+  let prefs: AppPreferences = {
+    ...DEFAULT_PREFERENCES,
+    uiZoom: initialZoom,
+    selectedAppId: 'app_bevy',
+  };
+
+  const setUiZoom = vi.fn(async (z: number) => z);
+  const closeWindow = vi.fn(async () => {});
+  const minimizeWindow = vi.fn(async () => {});
+  const toggleMaximizeWindow = vi.fn(async () => true);
+
+  const hostBridge: HostBridge = {
+    hostKind: 'tauri',
+    canPickFiles: true,
+    canControlWindow: true,
+    canToggleTheme: true,
+    canZoomUi: true,
+    pickDirectory: vi.fn(async () => null),
+    pickExecutable: vi.fn(async () => null),
+    setWindowTitle: vi.fn(async () => {}),
+    setUiZoom,
+    minimizeWindow,
+    toggleMaximizeWindow,
+    closeWindow,
+    forceCloseWindow: vi.fn(async () => {}),
+    isWindowMaximized: vi.fn(async () => false),
+    subscribeWindowMaximized: vi.fn(() => () => {}),
+    subscribeWindowCloseRequested: vi.fn(() => () => {}),
+  };
+
+  const transport: AppPlatformTransport = {
+    bootstrap: vi.fn(async () => ({
+      registry: structuredClone(registry),
+      preferences: structuredClone(prefs),
+      dataDir: 'C:\\Temp\\ap-test',
+      version: '0.1.0',
+    })),
+    listRegistry: vi.fn(async () => structuredClone(registry)),
+    detectPath: vi.fn(async (p: string) => ({
+      suggestedName: 'Everything',
+      kind: 'desktop_exe' as const,
+      rootPath: p,
+      entryPath: `${p}\\Everything.exe`,
+      candidateExes: [`${p}\\Everything.exe`],
+      peMeta: {},
+      reason: '自动锁定 Everything.exe',
+      alreadyAdded: false,
+    })),
+    scanParentDir: vi.fn(async () => []),
+    addAppFromPath: vi.fn(async (p: string, name?: string | null) => {
+      const app = {
+        id: 'app_everything',
+        name: name || 'Everything',
+        originalName: 'Everything',
+        kind: 'desktop_exe' as const,
+        rootPath: p,
+        entryPath: `${p}\\Everything.exe`,
+        candidateExes: [`${p}\\Everything.exe`],
+        profiles: [],
+        peMeta: {},
+        group: '桌面工具',
+        tags: [],
+        note: '',
+        pinned: false,
+        addedAt: 2000,
+      };
+      registry = { ...registry, apps: [...registry.apps, app] };
+      return { app, updatedExisting: false, registry: structuredClone(registry) };
+    }),
+    addAppsBatch: vi.fn(async () => ({
+      added: [],
+      updated: [],
+      errors: [],
+      registry: structuredClone(registry),
+    })),
+    updateApp: vi.fn(async () => structuredClone(registry)),
+    removeApp: vi.fn(async (id: string) => {
+      registry = { ...registry, apps: registry.apps.filter((a) => a.id !== id) };
+      return structuredClone(registry);
+    }),
+    togglePin: vi.fn(async (id: string) => {
+      registry = {
+        ...registry,
+        apps: registry.apps.map((a) => (a.id === id ? { ...a, pinned: !a.pinned } : a)),
+      };
+      return structuredClone(registry);
+    }),
+    redetectApp: vi.fn(async () => ({
+      app: registry.apps[0],
+      updatedExisting: true,
+      registry: structuredClone(registry),
+    })),
+    getPreferences: vi.fn(async () => structuredClone(prefs)),
+    savePreferences: vi.fn(async (next: AppPreferences) => {
+      prefs = structuredClone(next);
+      return structuredClone(prefs);
+    }),
+    openInExplorer: vi.fn(async () => {}),
+    subscribeEvent: vi.fn(() => () => {}),
+  };
+
+  return { transport, hostBridge, setUiZoom, closeWindow };
+}
+
+describe('App workbench shell', () => {
+  it('avoids initial 1.0 zoom flicker and restores persisted 1.3 zoom', async () => {
+    const { transport, hostBridge, setUiZoom } = createMockHarness(1.3);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('130%')).toBeInTheDocument();
+    });
+
+    // 确认未在 prefsLoaded 前用默认 1.0 调用 setUiZoom 造成闪烁
+    expect(setUiZoom).toHaveBeenCalledWith(1.3);
+    expect(setUiZoom).not.toHaveBeenCalledWith(1.0);
+  });
+
+  it('switches themes, controls borderless window buttons, and adds an app', async () => {
+    const { transport, hostBridge, closeWindow } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('bevy (ash_renderer)').length).toBeGreaterThan(0);
+    });
+
+    // 切换深色主题
+    fireEvent.click(screen.getByRole('radio', { name: '深色' }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    // 打开添加弹窗并添加一个普通桌面软件
+    fireEvent.click(screen.getByRole('button', { name: /添加应用/ }));
+    const input = screen.getByPlaceholderText(/F:\\okzkx\\bevy/);
+    fireEvent.change(input, { target: { value: 'C:\\Program Files\\Everything' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认添加到清册' }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Everything').length).toBeGreaterThan(0);
+    });
+
+    // 触发贴边关闭按钮
+    fireEvent.click(screen.getByRole('button', { name: '关闭窗口' }));
+    expect(closeWindow).toHaveBeenCalledTimes(1);
+  });
+});

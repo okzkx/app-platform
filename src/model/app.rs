@@ -1,0 +1,266 @@
+//! 应用清册、三类四态应用标识、启动方案、构建配置与场景工作集模型。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// 平台纳管应用的四类明确形态：
+/// - `SourceExe`：带源码的 EXE 工程（如 `F:\okzkx\bevy` -> `target\release\ash_renderer.exe`）
+/// - `TauriMcp`：已接入统一 SEP-1865 MCP App 协议的 Tauri 应用或本地插件（支持右侧原生内嵌直显）
+/// - `TauriSource`：尚未接入 MCP 协议的自有源码 Tauri 应用（先独立窗口启动 + 进程监控，界面提示最小接入清单）
+/// - `DesktopExe`：普通无源码桌面软件（如 `C:\Program Files\Everything\Everything.exe`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppKind {
+    SourceExe,
+    TauriMcp,
+    TauriSource,
+    DesktopExe,
+}
+
+impl AppKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SourceExe => "源码 EXE",
+            Self::TauriMcp => "Tauri / MCP 内嵌",
+            Self::TauriSource => "Tauri 源码",
+            Self::DesktopExe => "普通软件",
+        }
+    }
+
+    pub fn supports_right_embed(self) -> bool {
+        matches!(self, Self::TauriMcp)
+    }
+}
+
+/// 单个应用的启动方案（支持同应用配多套启动目标、参数、工作目录与附加环境变量）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LaunchProfile {
+    pub id: String,
+    pub name: String,
+    pub exe_path: String,
+    pub args: Vec<String>,
+    pub working_dir: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub hide_console: bool,
+}
+
+impl Default for LaunchProfile {
+    fn default() -> Self {
+        Self {
+            id: "default".to_string(),
+            name: "默认启动".to_string(),
+            exe_path: String::new(),
+            args: Vec::new(),
+            working_dir: None,
+            env: BTreeMap::new(),
+            hide_console: false,
+        }
+    }
+}
+
+/// 源码工程按需用户触发的构建命令配置（绝不后台静默自动编译）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BuildConfig {
+    pub command: String,
+    pub args: Vec<String>,
+    pub working_dir: Option<String>,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        Self {
+            command: "cargo".to_string(),
+            args: vec!["build".to_string(), "--release".to_string()],
+            working_dir: None,
+        }
+    }
+}
+
+/// 源码与已编译 EXE 的轻量新鲜度检查结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FreshnessInfo {
+    pub exe_exists: bool,
+    pub exe_modified_at: Option<i64>,
+    pub source_modified_at: Option<i64>,
+    pub source_is_newer: bool,
+    pub hint: String,
+}
+
+/// SEP-1865 MCP App 元数据（来自 `mcp_config.json` 与 `plugin.json`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McpMeta {
+    pub config_path: String,
+    pub server_name: String,
+    pub plugin_root: String,
+    pub plugin_id: Option<String>,
+    pub command: String,
+    pub args: Vec<String>,
+    pub ui_resource_uri: Option<String>,
+    /// 同目录若存在桌面原生 `.exe`，支持顶沿一键「另开原生独立窗」
+    pub standalone_exe: Option<String>,
+}
+
+/// Windows PE 图标缓存与版本元数据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PeMetadata {
+    pub file_description: Option<String>,
+    pub product_name: Option<String>,
+    pub file_version: Option<String>,
+    pub company_name: Option<String>,
+    pub icon_cache_path: Option<String>,
+    /// 内联 PNG Data URL，便于前端直接零额外协议展示高清应用图标
+    pub icon_data_url: Option<String>,
+}
+
+/// 已聚合到本地清册中的单个应用档案。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppEntry {
+    pub id: String,
+    pub name: String,
+    pub original_name: String,
+    pub kind: AppKind,
+    /// 聚合根目录（源码工程根、插件根或软件安装目录）
+    pub root_path: String,
+    /// 当前主入口路径（主 `.exe` 路径或 MCP 配置根）
+    pub entry_path: String,
+    /// 扫描出的全部候选 `.exe`，供一键切换
+    pub candidate_exes: Vec<String>,
+    pub profiles: Vec<LaunchProfile>,
+    pub active_profile_id: Option<String>,
+    pub build_config: Option<BuildConfig>,
+    pub mcp: Option<McpMeta>,
+    pub pe_meta: PeMetadata,
+    pub group: String,
+    pub tags: Vec<String>,
+    pub note: String,
+    pub pinned: bool,
+    pub added_at: i64,
+    pub last_launched_at: Option<i64>,
+    pub last_opened_at: Option<i64>,
+}
+
+impl Default for AppEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            original_name: String::new(),
+            kind: AppKind::DesktopExe,
+            root_path: String::new(),
+            entry_path: String::new(),
+            candidate_exes: Vec::new(),
+            profiles: Vec::new(),
+            active_profile_id: None,
+            build_config: None,
+            mcp: None,
+            pe_meta: PeMetadata::default(),
+            group: "默认分组".to_string(),
+            tags: Vec::new(),
+            note: String::new(),
+            pinned: false,
+            added_at: 0,
+            last_launched_at: None,
+            last_opened_at: None,
+        }
+    }
+}
+
+impl AppEntry {
+    /// 获取当前生效的启动方案（若未指定则回退第一个方案或按 `entry_path` 构造临时默认方案）。
+    pub fn effective_profile(&self) -> LaunchProfile {
+        if let Some(ref active_id) = self.active_profile_id
+            && let Some(found) = self.profiles.iter().find(|p| p.id == *active_id)
+        {
+            return found.clone();
+        }
+        if let Some(first) = self.profiles.first() {
+            return first.clone();
+        }
+        let exe_path = self
+            .mcp
+            .as_ref()
+            .and_then(|m| m.standalone_exe.clone())
+            .unwrap_or_else(|| self.entry_path.clone());
+        LaunchProfile {
+            id: "default".to_string(),
+            name: "默认启动".to_string(),
+            exe_path,
+            args: Vec::new(),
+            working_dir: Some(self.root_path.clone()),
+            env: BTreeMap::new(),
+            hide_console: false,
+        }
+    }
+}
+
+/// 探测引擎对单个路径或父目录扫描产出的候选结果（用于前端导入确认预览）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedAppCandidate {
+    pub suggested_name: String,
+    pub kind: AppKind,
+    pub root_path: String,
+    pub entry_path: String,
+    pub candidate_exes: Vec<String>,
+    pub build_config: Option<BuildConfig>,
+    pub mcp: Option<McpMeta>,
+    pub pe_meta: PeMetadata,
+    pub reason: String,
+    pub already_added: bool,
+}
+
+/// 场景工作集（支持多应用错峰批量启动与一键温和关闭）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkSet {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub app_ids: Vec<String>,
+    pub stagger_ms: u64,
+}
+
+impl Default for WorkSet {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            description: String::new(),
+            app_ids: Vec::new(),
+            stagger_ms: 450,
+        }
+    }
+}
+
+/// 落盘至 `%LOCALAPPDATA%\app-platform\registry.json` 的主清册数据结构。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppRegistryData {
+    pub schema_version: u32,
+    pub apps: Vec<AppEntry>,
+    pub groups: Vec<String>,
+    pub work_sets: Vec<WorkSet>,
+}
+
+impl Default for AppRegistryData {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            apps: Vec::new(),
+            groups: vec![
+                "默认分组".to_string(),
+                "源码工程".to_string(),
+                "桌面工具".to_string(),
+                "效率插件".to_string(),
+            ],
+            work_sets: Vec::new(),
+        }
+    }
+}
