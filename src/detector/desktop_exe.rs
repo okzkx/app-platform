@@ -29,6 +29,7 @@ const NOISE_PREFIXES: &[&str] = &[
 
 const NOISE_SUBSTRINGS: &[&str] = &[
     "uninstall",
+    "uninst",
     "crashpad",
     "crashreporter",
     "updater",
@@ -36,6 +37,9 @@ const NOISE_SUBSTRINGS: &[&str] = &[
     "helper",
     "service_helper",
     "installer",
+    "maintenancetool",
+    "qtwebengineprocess",
+    "diagnostics",
 ];
 
 /// 探测普通无源码软件目录（例如 `C:\Program Files\Everything`）。
@@ -243,6 +247,7 @@ fn resolve_lnk_target_win(lnk_path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
 
     #[test]
     fn filters_uninstallers_and_helpers() {
@@ -250,7 +255,39 @@ mod tests {
         assert!(is_auxiliary_desktop_exe("unins000"));
         assert!(is_auxiliary_desktop_exe("crashpad_handler"));
         assert!(is_auxiliary_desktop_exe("update"));
+        assert!(is_auxiliary_desktop_exe("qtwebengineprocess"));
         assert!(!is_auxiliary_desktop_exe("everything"));
         assert!(!is_auxiliary_desktop_exe("ash_renderer"));
+    }
+
+    #[test]
+    fn prefers_nested_main_exe_over_root_updater() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("MyNote");
+        std::fs::create_dir_all(dir.join("app-1.2.0")).unwrap();
+        std::fs::write(dir.join("Update.exe"), vec![0u8; 900_000]).unwrap();
+        std::fs::write(dir.join("Uninstall.exe"), vec![0u8; 500_000]).unwrap();
+        std::fs::write(dir.join("app-1.2.0/MyNote.exe"), vec![0u8; 100_000]).unwrap();
+
+        let cand = detect_desktop_dir(&dir).unwrap();
+        assert!(cand.entry_path.ends_with("MyNote.exe"));
+        assert!(!cand.candidate_exes.iter().any(|p| p.ends_with("Uninstall.exe")));
+    }
+
+    #[test]
+    fn verifies_real_everything_program_files_readonly() {
+        let dir = Path::new(r"C:\Program Files\Everything");
+        if !dir.is_dir() {
+            return;
+        }
+        let cand = detect_desktop_dir(dir).unwrap();
+        assert!(cand.entry_path.to_ascii_lowercase().ends_with("everything.exe"));
+        assert!(
+            !cand
+                .candidate_exes
+                .iter()
+                .any(|p| p.to_ascii_lowercase().ends_with("uninstall.exe")),
+            "Uninstall.exe 必须被过滤出候选列表"
+        );
     }
 }

@@ -166,6 +166,58 @@ export interface BatchAddResult {
   registry: AppRegistryData;
 }
 
+export interface SourceTargetInfo {
+  exePath: string;
+  name: string;
+  profileKind: string;
+  sizeBytes: number;
+  modifiedAt?: number | null;
+  isPrimary: boolean;
+}
+
+export type LogStream = 'stdout' | 'stderr' | 'system';
+
+export interface LogLine {
+  seq: number;
+  timestamp: number;
+  stream: LogStream;
+  text: string;
+}
+
+export interface LogLineEvent {
+  appId: string;
+  line: LogLine;
+}
+
+export interface LogSnapshot {
+  appId: string;
+  lines: LogLine[];
+  totalBuffered: number;
+  latestSeq: number;
+}
+
+export interface LaunchedInstance {
+  pid: number;
+  appId: string;
+  profileId: string;
+  profileName: string;
+  exePath: string;
+  startedAt: number;
+}
+
+export type BuildJobState = 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface BuildJobSnapshot {
+  appId: string;
+  state: BuildJobState;
+  pid?: number | null;
+  commandDisplay: string;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  exitCode?: number | null;
+  message: string;
+}
+
 export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'light',
   uiZoom: DEFAULT_UI_ZOOM,

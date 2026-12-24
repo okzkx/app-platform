@@ -184,6 +184,33 @@ export class TauriHostBridge implements HostBridge {
       unlisten?.();
     };
   }
+
+  subscribeFileDrop(cb: (paths: string[]) => void): () => void {
+    if (!this.canControlWindow) return () => {};
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    void getCurrentWindow()
+      .onDragDropEvent((event) => {
+        if (disposed) return;
+        if (event.payload.type === 'drop' && event.payload.paths.length > 0) {
+          cb(event.payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }
 }
 
 export const defaultHostBridge = new TauriHostBridge();
