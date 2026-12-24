@@ -331,10 +331,10 @@ describe('App workbench shell', () => {
 
     await waitFor(() => {
       expect(screen.getByText('缩放 130%')).toBeInTheDocument();
+      // 确认未在 prefsLoaded 前用默认 1.0 调用 setUiZoom 造成闪烁
+      expect(setUiZoom).toHaveBeenCalledWith(1.3);
     });
 
-    // 确认未在 prefsLoaded 前用默认 1.0 调用 setUiZoom 造成闪烁
-    expect(setUiZoom).toHaveBeenCalledWith(1.3);
     expect(setUiZoom).not.toHaveBeenCalledWith(1.0);
 
     // 确认顶栏已减负且遵循 projects-mgr 暖纸轻卡原则：无主题/缩放堆积，无实心深蓝添加按钮
