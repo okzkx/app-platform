@@ -218,6 +218,98 @@ export interface BuildJobSnapshot {
   message: string;
 }
 
+export type LaunchSource = 'platform' | 'external' | 'mcp_service';
+export type RuntimeStatus = 'stopped' | 'running' | 'multi_instance' | 'embedded_active';
+
+export interface ProcessNodeDto {
+  pid: number;
+  parentPid: number;
+  name: string;
+  exePath: string;
+  source: LaunchSource;
+  cpuPercent: number;
+  memoryBytes: number;
+  startedAt?: number | null;
+  windowTitle?: string | null;
+  hasVisibleWindow: boolean;
+  isServiceOrRestricted: boolean;
+  children: ProcessNodeDto[];
+}
+
+export interface AppRuntimeSnapshot {
+  appId: string;
+  status: RuntimeStatus;
+  instanceCount: number;
+  totalProcessCount: number;
+  totalCpuPercent: number;
+  totalMemoryBytes: number;
+  earliestStartedAt?: number | null;
+  hasPlatformInstance: boolean;
+  hasExternalInstance: boolean;
+  mcpEmbeddedActive: boolean;
+  mcpPid?: number | null;
+  primaryWindowTitle?: string | null;
+  roots: ProcessNodeDto[];
+}
+
+export interface ProcessEventRecord {
+  id: number;
+  timestamp: number;
+  appId: string;
+  appName: string;
+  kind: string;
+  detail: string;
+}
+
+export interface RuntimeOverviewSnapshot {
+  collectedAt: number;
+  runningAppCount: number;
+  embeddedAppCount: number;
+  totalProcessCount: number;
+  totalCpuPercent: number;
+  totalMemoryBytes: number;
+  apps: AppRuntimeSnapshot[];
+  recentEvents: ProcessEventRecord[];
+}
+
+export interface ProcessActionResult {
+  ok: boolean;
+  appId: string;
+  affectedPids: number[];
+  action: string;
+  message: string;
+}
+
+export const EMPTY_RUNTIME_OVERVIEW: RuntimeOverviewSnapshot = {
+  collectedAt: 0,
+  runningAppCount: 0,
+  embeddedAppCount: 0,
+  totalProcessCount: 0,
+  totalCpuPercent: 0,
+  totalMemoryBytes: 0,
+  apps: [],
+  recentEvents: [],
+};
+
+export function formatMemoryMb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  if (mb >= 10) return `${Math.round(mb)} MB`;
+  return `${mb.toFixed(1)} MB`;
+}
+
+export function formatUptime(startedAtSec?: number | null): string {
+  if (!startedAtSec || startedAtSec <= 0) return '-';
+  const secs = Math.max(0, Math.floor(Date.now() / 1000) - startedAtSec);
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hours}h${remMins}m`;
+}
+
 export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'light',
   uiZoom: DEFAULT_UI_ZOOM,

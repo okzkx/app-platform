@@ -1,11 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   appKindLabel,
+  formatMemoryMb,
   type AppEntry,
+  type AppRuntimeSnapshot,
   type SidebarFilter,
   type SidebarSort,
 } from '../types';
-import { IconPin, IconPinFilled, IconPlus, IconSearch, IconX } from './Icons';
+import { IconPin, IconPinFilled, IconPlay, IconPlus, IconSearch, IconStop, IconX } from './Icons';
 
 interface AppSidebarProps {
   width: number;
@@ -13,13 +15,16 @@ interface AppSidebarProps {
   selectedAppId: string | null;
   filter: SidebarFilter;
   sort: SidebarSort;
-  runningAppIds?: Set<string>;
+  runtimeByApp: Record<string, AppRuntimeSnapshot>;
   embeddedAppIds?: Set<string>;
   onResizeWidth: (width: number) => void;
   onResizeCommit: (width: number) => void;
   onChangeFilter: (filter: SidebarFilter) => void;
   onChangeSort: (sort: SidebarSort) => void;
   onSelectApp: (appId: string) => void;
+  onQuickLaunch?: (appId: string) => void;
+  onQuickFocus?: (appId: string) => void;
+  onQuickClose?: (appId: string) => void;
   onTogglePin: (appId: string) => void;
   onRemoveApp: (appId: string, name: string) => void;
   onOpenAddModal: () => void;
@@ -39,13 +44,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   selectedAppId,
   filter,
   sort,
-  runningAppIds,
+  runtimeByApp,
   embeddedAppIds,
   onResizeWidth,
   onResizeCommit,
   onChangeFilter,
   onChangeSort,
   onSelectApp,
+  onQuickLaunch,
+  onQuickFocus,
+  onQuickClose,
   onTogglePin,
   onRemoveApp,
   onOpenAddModal,
@@ -55,10 +63,17 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const startXRef = useRef(0);
   const startWidthRef = useRef(width);
 
+  const isRunningApp = (appId: string) => {
+    const rt = runtimeByApp[appId];
+    return Boolean(rt && (rt.instanceCount > 0 || rt.mcpEmbeddedActive));
+  };
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = apps.filter((app) => {
-      if (filter === 'running' && !runningAppIds?.has(app.id)) return false;
+      const rt = runtimeByApp[app.id];
+      const running = Boolean(rt && (rt.instanceCount > 0 || rt.mcpEmbeddedActive));
+      if (filter === 'running' && !running) return false;
       if (filter === 'embedded' && app.kind !== 'tauri_mcp') return false;
       if (filter === 'source_exe' && app.kind !== 'source_exe') return false;
       if (filter === 'desktop_exe' && app.kind !== 'desktop_exe') return false;
@@ -79,8 +94,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     sorted.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       if (sort === 'running_first') {
-        const ra = runningAppIds?.has(a.id) ? 0 : 1;
-        const rb = runningAppIds?.has(b.id) ? 0 : 1;
+        const ra = isRunningApp(a.id) ? 0 : 1;
+        const rb = isRunningApp(b.id) ? 0 : 1;
         if (ra !== rb) return ra - rb;
       }
       if (sort === 'recent') {
@@ -92,7 +107,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       return a.addedAt - b.addedAt;
     });
     return sorted;
-  }, [apps, filter, sort, query, runningAppIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apps, filter, sort, query, runtimeByApp]);
 
   const handleMouseDownResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -196,8 +212,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           ) : (
             filtered.map((app) => {
               const isSelected = app.id === selectedAppId;
-              const isRunning = Boolean(runningAppIds?.has(app.id));
-              const isEmbedded = Boolean(embeddedAppIds?.has(app.id));
+              const rt = runtimeByApp[app.id];
+              const isRunning = Boolean(rt && rt.instanceCount > 0);
+              const isEmbedded = Boolean(rt?.mcpEmbeddedActive || embeddedAppIds?.has(app.id));
               const statusClass = isRunning
                 ? 'st-running'
                 : isEmbedded
@@ -241,6 +258,42 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       className="ap-card-actions"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      {!isRunning && app.kind !== 'tauri_mcp' && onQuickLaunch && (
+                        <button
+                          type="button"
+                          className="ap-icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={() => onQuickLaunch(app.id)}
+                          title="快捷启动"
+                          aria-label={`启动 ${app.name}`}
+                        >
+                          <IconPlay size={10} />
+                        </button>
+                      )}
+                      {isRunning && onQuickFocus && (
+                        <button
+                          type="button"
+                          className="ap-icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={() => onQuickFocus(app.id)}
+                          title="唤出置顶窗口"
+                          aria-label={`唤出 ${app.name}`}
+                        >
+                          ↗
+                        </button>
+                      )}
+                      {isRunning && onQuickClose && (
+                        <button
+                          type="button"
+                          className="ap-icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={() => onQuickClose(app.id)}
+                          title="温和关闭"
+                          aria-label={`关闭 ${app.name}`}
+                        >
+                          <IconStop size={10} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="ap-icon-btn"
@@ -276,9 +329,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     >
                       {appKindLabel(app.kind)}
                     </span>
-                    <span className="ap-badge">{app.group}</span>
-                    {isRunning && <span className="ap-badge is-ok">运行中</span>}
-                    {isEmbedded && <span className="ap-badge is-accent">内嵌活跃</span>}
+                    {isRunning && rt && (
+                      <span className="ap-badge is-ok ap-mono">
+                        {rt.instanceCount > 1 ? `×${rt.instanceCount} 实例` : '运行中'} ·{' '}
+                        {formatMemoryMb(rt.totalMemoryBytes)}
+                      </span>
+                    )}
+                    {isRunning && rt && rt.hasExternalInstance && !rt.hasPlatformInstance && (
+                      <span className="ap-badge">外部启动</span>
+                    )}
+                    {isEmbedded && <span className="ap-badge is-accent">右侧内嵌</span>}
                   </div>
                 </div>
               );

@@ -4,6 +4,8 @@ import { AppSidebar } from './components/AppSidebar';
 import { CommandCardView } from './components/CommandCardView';
 import { EditAppModal } from './components/EditAppModal';
 import { IconPlus } from './components/Icons';
+import { ProcessMonitorView } from './components/ProcessMonitorView';
+import { SettingsModal } from './components/SettingsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
 import { defaultHostBridge } from './host/tauriHostBridge';
@@ -12,12 +14,17 @@ import { defaultTransport, type AppPlatformTransport } from './transport';
 import {
   DEFAULT_PREFERENCES,
   DEFAULT_UI_ZOOM,
+  EMPTY_RUNTIME_OVERVIEW,
   UI_ZOOM_STEP,
   appKindLabel,
   clampUiZoom,
+  formatMemoryMb,
+  formatUptime,
   type AppPreferences,
   type AppRegistryData,
+  type AppRuntimeSnapshot,
   type MainView,
+  type RuntimeOverviewSnapshot,
   type SidebarFilter,
   type SidebarSort,
   type ThemeId,
@@ -49,7 +56,10 @@ export const App: React.FC<AppProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
+  const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
+  const [confirmKillActive, setConfirmKillActive] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -76,7 +86,25 @@ export const App: React.FC<AppProps> = ({
 
   useEffect(() => {
     void loadBootstrap();
-  }, [loadBootstrap]);
+    void transport
+      .refreshRuntimeNow()
+      .then(setRuntime)
+      .catch(() => {});
+    const unsubRt = transport.subscribeRuntimeSnapshot((snap) => {
+      setRuntime(snap);
+    });
+    return () => {
+      unsubRt();
+    };
+  }, [loadBootstrap, transport]);
+
+  const runtimeByApp = useMemo(() => {
+    const map: Record<string, AppRuntimeSnapshot> = {};
+    for (const item of runtime.apps) {
+      map[item.appId] = item;
+    }
+    return map;
+  }, [runtime.apps]);
 
   // 同步文档主题与浏览器原生滚动条色板
   useEffect(() => {
@@ -251,6 +279,57 @@ export const App: React.FC<AppProps> = ({
     }
   };
 
+  const handleFocusApp = async (appId: string) => {
+    try {
+      const res = await transport.focusAppWindow(appId);
+      showToast(res.message, res.ok ? 'ok' : 'info');
+      void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+    } catch (e) {
+      showToast(`唤出窗口失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  const handleGracefulCloseApp = async (appId: string) => {
+    try {
+      const res = await transport.gracefulCloseApp(appId, 2500);
+      showToast(res.message, res.ok ? 'ok' : 'info');
+      void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+    } catch (e) {
+      showToast(`温和关闭失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  const handleKillTreeApp = async (appId: string, pid?: number | null) => {
+    try {
+      const res = await transport.killAppProcessTree(appId, pid ?? null);
+      showToast(res.message, res.ok ? 'ok' : 'error');
+      void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+    } catch (e) {
+      showToast(`结束进程树失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  const handleRestartApp = async (appId: string) => {
+    try {
+      const res = await transport.restartApp(appId, null);
+      showToast(res.message, res.ok ? 'ok' : 'info');
+      void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+    } catch (e) {
+      showToast(`重启失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  const handleBatchGracefulClose = async (appIds: string[]) => {
+    try {
+      const results = await transport.gracefulCloseBatch(appIds);
+      const okCount = results.filter((r) => r.ok).length;
+      showToast(`批量温和关闭完成：${okCount}/${results.length} 个应用已自然退出`, 'ok');
+      void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+    } catch (e) {
+      showToast(`批量关闭失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
   return (
     <div className="ap-root" data-theme={prefs.theme}>
       <TopBar
@@ -267,8 +346,12 @@ export const App: React.FC<AppProps> = ({
         onSelectView={(v: MainView) => updatePrefs({ activeView: v })}
         onChangeTheme={(theme: ThemeId) => updatePrefs({ theme })}
         onChangeZoom={(uiZoom: number) => updatePrefs({ uiZoom })}
-        onRefresh={() => void loadBootstrap()}
+        onRefresh={() => {
+          void loadBootstrap();
+          void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+        }}
         onOpenAddModal={() => setAddModalOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onMinimizeWindow={() => void hostBridge.minimizeWindow()}
         onToggleMaximizeWindow={() =>
           void hostBridge.toggleMaximizeWindow().then(setWindowMaximized)
@@ -284,11 +367,25 @@ export const App: React.FC<AppProps> = ({
             selectedAppId={activeApp?.id ?? null}
             filter={prefs.sidebarFilter}
             sort={prefs.sidebarSort}
+            runtimeByApp={runtimeByApp}
             onResizeWidth={(w) => setPrefs((p) => ({ ...p, sidebarWidth: w }))}
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
             onChangeSort={(sidebarSort: SidebarSort) => updatePrefs({ sidebarSort })}
             onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+            onQuickLaunch={(id) => {
+              void transport
+                .launchApp(id, null)
+                .then((inst) => {
+                  showToast(`已启动 (PID ${inst.pid})`, 'ok');
+                  void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+                })
+                .catch((e) =>
+                  showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                );
+            }}
+            onQuickFocus={(id) => void handleFocusApp(id)}
+            onQuickClose={(id) => void handleGracefulCloseApp(id)}
             onTogglePin={(id) => void handleTogglePin(id)}
             onRemoveApp={(id, name) => void handleRemoveApp(id, name)}
             onOpenAddModal={() => setAddModalOpen(true)}
@@ -337,19 +434,110 @@ export const App: React.FC<AppProps> = ({
               onRedetect={() => void handleRedetect(activeApp.id)}
               onRegistryChanged={setRegistry}
               onNotify={showToast}
+              extraRuntimeSlot={
+                runtimeByApp[activeApp.id] &&
+                runtimeByApp[activeApp.id].totalProcessCount > 0 ? (
+                  <section
+                    className="ap-card"
+                    style={{
+                      padding: '11px 16px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="ap-badge is-ok ap-mono">
+                        运行中 · {runtimeByApp[activeApp.id].totalProcessCount} 进程
+                      </span>
+                      <span className="ap-mono" style={{ fontSize: 12 }}>
+                        内存 {formatMemoryMb(runtimeByApp[activeApp.id].totalMemoryBytes)}
+                      </span>
+                      <span className="ap-mono" style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>
+                        CPU {runtimeByApp[activeApp.id].totalCpuPercent.toFixed(1)}%
+                      </span>
+                      <span className="ap-mono" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                        时长 {formatUptime(runtimeByApp[activeApp.id].earliestStartedAt)}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-sm"
+                        onClick={() => void handleFocusApp(activeApp.id)}
+                      >
+                        唤出窗口
+                      </button>
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-sm"
+                        onClick={() => void handleGracefulCloseApp(activeApp.id)}
+                      >
+                        温和关闭
+                      </button>
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-sm"
+                        onClick={() => void handleRestartApp(activeApp.id)}
+                      >
+                        重启
+                      </button>
+                      {confirmKillActive ? (
+                        <>
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-danger ap-btn-sm"
+                            onClick={() => {
+                              setConfirmKillActive(false);
+                              void handleKillTreeApp(activeApp.id, null);
+                            }}
+                          >
+                            确认强杀进程树
+                          </button>
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-sm"
+                            onClick={() => setConfirmKillActive(false)}
+                          >
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ap-btn ap-btn-danger ap-btn-sm"
+                          onClick={() => setConfirmKillActive(true)}
+                        >
+                          结束进程树
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                ) : null
+              }
             />
           )}
 
-          {prefs.activeView !== 'workbench' && (
+          {prefs.activeView === 'processes' && (
+            <ProcessMonitorView
+              apps={registry.apps}
+              runtime={runtime}
+              onRefresh={() => void transport.refreshRuntimeNow().then(setRuntime).catch(() => {})}
+              onSelectApp={(id) => updatePrefs({ selectedAppId: id, activeView: 'workbench' })}
+              onFocusApp={handleFocusApp}
+              onGracefulCloseApp={handleGracefulCloseApp}
+              onKillTreeApp={handleKillTreeApp}
+              onRestartApp={handleRestartApp}
+              onBatchGracefulClose={handleBatchGracefulClose}
+            />
+          )}
+
+          {prefs.activeView === 'overview' && (
             <section className="ap-empty-hero">
-              <h2>
-                {prefs.activeView === 'processes' ? '运行与进程总控台' : '应用总览与工作集'}
-              </h2>
-              <p>
-                {prefs.activeView === 'processes'
-                  ? '实时跨启动源进程采集、父子进程树展开、窗口置顶唤出与温和关闭能力将在步骤 3 接入此视图。'
-                  : '分组卡片网格仪表盘、场景工作集批量启停与 Ctrl+K 秒搜将在步骤 5 完整落地。'}
-              </p>
+              <h2>应用总览与工作集</h2>
+              <p>分组卡片网格仪表盘、场景工作集批量启停与 Ctrl+K 秒搜将在步骤 5 完整落地。</p>
               <button
                 type="button"
                 className="ap-btn"
@@ -364,8 +552,10 @@ export const App: React.FC<AppProps> = ({
 
       <StatusBar
         totalApps={registry.apps.length}
-        runningApps={0}
-        embeddedApps={0}
+        runningApps={runtime.runningAppCount}
+        embeddedApps={runtime.embeddedAppCount}
+        totalProcesses={runtime.totalProcessCount}
+        totalMemoryBytes={runtime.totalMemoryBytes}
         uiZoom={prefs.uiZoom}
         dataDir={dataDir}
       />
@@ -393,6 +583,15 @@ export const App: React.FC<AppProps> = ({
             showToast(`已保存「${updated.name}」配置`, 'ok');
           }}
           onRemoveApp={handleRemoveApp}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          prefs={prefs}
+          dataDir={dataDir}
+          onUpdatePrefs={updatePrefs}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 
