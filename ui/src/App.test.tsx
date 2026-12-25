@@ -173,6 +173,14 @@ function createMockHarness(
       };
       return structuredClone(registry);
     }),
+    touchAppOpened: vi.fn(async (id: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      registry = {
+        ...registry,
+        apps: registry.apps.map((a) => (a.id === id ? { ...a, lastOpenedAt: now } : a)),
+      };
+      return structuredClone(registry);
+    }),
     addGroup: vi.fn(async (groupName: string) => {
       const clean = groupName.trim();
       if (clean && !registry.groups.includes(clean)) {
@@ -205,6 +213,8 @@ function createMockHarness(
       return structuredClone(prefs);
     }),
     openInExplorer: vi.fn(async () => {}),
+    revealInExplorer: vi.fn(async () => {}),
+    openInTerminal: vi.fn(async () => {}),
     launchApp: vi.fn(async (appId: string) => ({
       pid: 4321,
       appId,

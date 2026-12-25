@@ -3,11 +3,28 @@ import { AddAppModal } from './components/AddAppModal';
 import { AppManagerView } from './components/AppManagerView';
 import { AppSidebar } from './components/AppSidebar';
 import { CommandCardView } from './components/CommandCardView';
+import {
+  ContextMenuProvider,
+  copyTextToClipboard,
+  type ContextMenuEntry,
+} from './components/ContextMenu';
 import { EditAppModal } from './components/EditAppModal';
 import {
   EmbeddedMcpHostView,
   type EmbeddedMcpHostHandle,
 } from './components/EmbeddedMcpHostView';
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconCopy,
+  IconFolder,
+  IconManage,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconSettings,
+  IconTerminal,
+} from './components/Icons';
 import { McpGuideModal } from './components/McpGuideModal';
 import { OverviewView } from './components/OverviewView';
 import { PaletteModal } from './components/PaletteModal';
@@ -17,6 +34,7 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
 import { WorkSetModal } from './components/WorkSetModal';
+import type { AppContextMenuCallbacks } from './components/appContextMenu';
 import { defaultHostBridge } from './host/tauriHostBridge';
 import type { HostBridge } from './host/types';
 import { navEntryEquals, type NavEntry } from './shortcuts';
@@ -612,8 +630,242 @@ export const App: React.FC<AppProps> = ({
     }
   };
 
+  const handleOpenInExplorer = useCallback(
+    (path: string) => {
+      void transport
+        .openInExplorer(path)
+        .catch((e) =>
+          showToast(`打开目录失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+        );
+    },
+    [transport, showToast],
+  );
+
+  const handleRevealInExplorer = useCallback(
+    (path: string) => {
+      void transport
+        .revealInExplorer(path)
+        .catch((e) =>
+          showToast(`定位文件失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+        );
+    },
+    [transport, showToast],
+  );
+
+  const handleOpenInTerminal = useCallback(
+    (path: string) => {
+      void transport
+        .openInTerminal(path)
+        .catch((e) =>
+          showToast(`打开终端失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+        );
+    },
+    [transport, showToast],
+  );
+
+  const handleCopyText = useCallback(
+    (text: string, label = '内容') => {
+      void copyTextToClipboard(text).then((ok) => {
+        showToast(ok ? `已复制${label}` : `复制${label}失败`, ok ? 'ok' : 'error');
+      });
+    },
+    [showToast],
+  );
+
+  const handleLaunchAppSimple = useCallback(
+    (id: string) => {
+      void transport
+        .launchApp(id, null)
+        .then((inst) => {
+          showToast(`已启动 (PID ${inst.pid})`, 'ok');
+          refreshRuntimeSafe();
+        })
+        .catch((e) =>
+          showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+        );
+    },
+    [transport, showToast, refreshRuntimeSafe],
+  );
+
+  const appContextCallbacks: AppContextMenuCallbacks = useMemo(
+    () => ({
+      onSelectIntro: handleSelectAppIntro,
+      onOpenEmbedded: handleOpenEmbedded,
+      onStopEmbedded: (id, name) => {
+        void embedHostRef.current?.stopSession(id, name);
+      },
+      onLaunchApp: handleLaunchAppSimple,
+      onFocusApp: (id) => {
+        void handleFocusApp(id);
+      },
+      onGracefulCloseApp: (id) => {
+        void handleGracefulCloseApp(id);
+      },
+      onRestartApp: (id) => {
+        void handleRestartApp(id);
+      },
+      onOpenInExplorer: handleOpenInExplorer,
+      onRevealInExplorer: handleRevealInExplorer,
+      onOpenInTerminal: handleOpenInTerminal,
+      onCopyPath: (path, label) => handleCopyText(path, label ?? '路径'),
+      onTogglePin: (id) => {
+        void handleTogglePin(id);
+      },
+      onEditApp: (app) => setEditingApp(app),
+      onRedetectApp: (id) => {
+        void handleRedetect(id);
+      },
+      onRemoveApp: (id, name) => {
+        void handleRemoveApp(id, name);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      handleSelectAppIntro,
+      handleOpenEmbedded,
+      handleLaunchAppSimple,
+      handleOpenInExplorer,
+      handleRevealInExplorer,
+      handleOpenInTerminal,
+      handleCopyText,
+    ],
+  );
+
+  const handleFallbackContextMenu = useCallback((): ContextMenuEntry[] => {
+    const items: ContextMenuEntry[] = [];
+    const selectedText =
+      typeof window !== 'undefined' ? window.getSelection()?.toString().trim() ?? '' : '';
+
+    if (selectedText) {
+      items.push(
+        {
+          kind: 'item',
+          id: 'ctx-copy-selection',
+          label: '复制选中内容',
+          icon: <IconCopy size={13} />,
+          shortcut: 'Ctrl+C',
+          onSelect: () => handleCopyText(selectedText, '选中内容'),
+        },
+        { kind: 'separator', id: 'ctx-sep-sel' },
+      );
+    }
+
+    if (activeApp) {
+      items.push(
+        {
+          kind: 'header',
+          id: 'ctx-active-head',
+          label: activeApp.name,
+          subtitle: activeApp.rootPath || activeApp.entryPath,
+        },
+        {
+          kind: 'item',
+          id: 'ctx-active-explorer',
+          label: '在资源管理器中打开当前应用',
+          icon: <IconFolder size={13} />,
+          onSelect: () => handleOpenInExplorer(activeApp.rootPath),
+        },
+        {
+          kind: 'item',
+          id: 'ctx-active-terminal',
+          label: '在终端中打开当前应用',
+          icon: <IconTerminal size={13} />,
+          onSelect: () => handleOpenInTerminal(activeApp.rootPath || activeApp.entryPath),
+        },
+        {
+          kind: 'item',
+          id: 'ctx-active-copy',
+          label: '复制当前应用路径',
+          icon: <IconCopy size={13} />,
+          onSelect: () => handleCopyText(activeApp.rootPath || activeApp.entryPath, '应用路径'),
+        },
+        { kind: 'separator', id: 'ctx-sep-nav' },
+      );
+    }
+
+    items.push(
+      {
+        kind: 'item',
+        id: 'ctx-back',
+        label: '后退',
+        icon: <IconArrowLeft size={13} />,
+        shortcut: 'Alt+←',
+        disabled: !canGoBack,
+        onSelect: handleGoBack,
+      },
+      {
+        kind: 'item',
+        id: 'ctx-forward',
+        label: '前进',
+        icon: <IconArrowRight size={13} />,
+        shortcut: 'Alt+→',
+        disabled: !canGoForward,
+        onSelect: handleGoForward,
+      },
+      {
+        kind: 'item',
+        id: 'ctx-refresh',
+        label: '刷新应用与进程状态',
+        icon: <IconRefresh size={13} />,
+        onSelect: () => {
+          void loadBootstrap();
+          refreshRuntimeSafe();
+        },
+      },
+      { kind: 'separator', id: 'ctx-sep-tools' },
+      {
+        kind: 'item',
+        id: 'ctx-manage',
+        label: '打开应用管理中心',
+        icon: <IconManage size={13} />,
+        onSelect: handleOpenAppManager,
+      },
+      {
+        kind: 'item',
+        id: 'ctx-add',
+        label: '添加本地应用...',
+        icon: <IconPlus size={13} />,
+        onSelect: () => setAddModalOpen(true),
+      },
+      {
+        kind: 'item',
+        id: 'ctx-palette',
+        label: '打开全局检索',
+        icon: <IconSearch size={13} />,
+        shortcut: 'Ctrl+K',
+        onSelect: () => setPaletteOpen(true),
+      },
+      {
+        kind: 'item',
+        id: 'ctx-settings',
+        label: '打开设置面板',
+        icon: <IconSettings size={13} />,
+        shortcut: 'Ctrl+,',
+        onSelect: () => {
+          setSettingsSection('all');
+          setSettingsOpen(true);
+        },
+      },
+    );
+
+    return items;
+  }, [
+    activeApp,
+    canGoBack,
+    canGoForward,
+    handleCopyText,
+    handleGoBack,
+    handleGoForward,
+    handleOpenAppManager,
+    handleOpenInExplorer,
+    handleOpenInTerminal,
+    loadBootstrap,
+    refreshRuntimeSafe,
+  ]);
+
   return (
     <div className="ap-root" data-theme={prefs.theme}>
+      <ContextMenuProvider onFallbackContextMenu={handleFallbackContextMenu}>
       <TopBar
         sidebarCollapsed={prefs.sidebarCollapsed}
         activeApp={activeApp}
@@ -688,6 +940,7 @@ export const App: React.FC<AppProps> = ({
             onTogglePin={(id) => void handleTogglePin(id)}
             onRemoveApp={(id, name) => void handleRemoveApp(id, name)}
             onOpenAddModal={() => setAddModalOpen(true)}
+            contextMenuCallbacks={appContextCallbacks}
           />
         )}
 
@@ -758,6 +1011,7 @@ export const App: React.FC<AppProps> = ({
                     onAddGroup={handleAddGroup}
                     onRemoveApp={handleRemoveApp}
                     onRemoveBatch={handleRemoveBatch}
+                    contextMenuCallbacks={appContextCallbacks}
                   />
                 )}
 
@@ -881,6 +1135,7 @@ export const App: React.FC<AppProps> = ({
               onKillTreeApp={handleKillTreeApp}
               onRestartApp={handleRestartApp}
               onBatchGracefulClose={handleBatchGracefulClose}
+              contextMenuCallbacks={appContextCallbacks}
             />
           )}
 
@@ -913,6 +1168,7 @@ export const App: React.FC<AppProps> = ({
               onLaunchWorkSet={(id) => void handleLaunchWorkSet(id)}
               onCloseWorkSet={(id) => void handleCloseWorkSet(id)}
               busyWorkSetId={busyWorkSetId}
+              contextMenuCallbacks={appContextCallbacks}
             />
           )}
         </main>
@@ -927,6 +1183,8 @@ export const App: React.FC<AppProps> = ({
         theme={prefs.theme}
         uiZoom={prefs.uiZoom}
         dataDir={dataDir}
+        onOpenDataDir={dataDir ? () => handleOpenInExplorer(dataDir) : undefined}
+        onCopyDataDir={dataDir ? () => handleCopyText(dataDir, '数据目录路径') : undefined}
         onOpenAppearanceSettings={() => {
           setSettingsSection('appearance');
           setSettingsOpen(true);
@@ -1092,6 +1350,7 @@ export const App: React.FC<AppProps> = ({
           {toast.text}
         </div>
       )}
+      </ContextMenuProvider>
     </div>
   );
 };

@@ -7,6 +7,11 @@ import {
   type SidebarFilter,
   type SidebarSort,
 } from '../types';
+import { useContextMenu } from './ContextMenu';
+import {
+  buildAppContextMenuItems,
+  type AppContextMenuCallbacks,
+} from './appContextMenu';
 import {
   IconCheck,
   IconEmbed,
@@ -43,6 +48,7 @@ interface AppSidebarProps {
   onTogglePin: (appId: string) => void;
   onRemoveApp: (appId: string, name: string) => void;
   onOpenAddModal: () => void;
+  contextMenuCallbacks?: AppContextMenuCallbacks;
 }
 
 const FILTER_OPTIONS: { id: SidebarFilter; label: string; tone?: string }[] = [
@@ -95,7 +101,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onTogglePin,
   onRemoveApp,
   onOpenAddModal,
+  contextMenuCallbacks,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState('');
   const [dragging, setDragging] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
@@ -366,6 +374,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     isSelected ? 'is-selected' : ''
                   }`}
                   onClick={() => onSelectApp(app.id)}
+                  onContextMenu={(e) => {
+                    if (!contextMenuCallbacks) return;
+                    openContextMenu(
+                      e,
+                      buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                      { ariaLabel: `${app.name} 上下文菜单` },
+                    );
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();

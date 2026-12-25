@@ -6,6 +6,11 @@ import {
   type AppKind,
   type AppRuntimeSnapshot,
 } from '../types';
+import { useContextMenu } from './ContextMenu';
+import {
+  buildAppContextMenuItems,
+  type AppContextMenuCallbacks,
+} from './appContextMenu';
 import {
   IconBook,
   IconEmbed,
@@ -40,6 +45,7 @@ interface AppManagerViewProps {
   onAddGroup: (groupName: string) => Promise<void>;
   onRemoveApp: (appId: string, name: string) => Promise<void>;
   onRemoveBatch: (items: Array<{ id: string; name: string }>) => Promise<void>;
+  contextMenuCallbacks?: AppContextMenuCallbacks;
 }
 
 export const AppManagerView: React.FC<AppManagerViewProps> = ({
@@ -61,7 +67,9 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
   onAddGroup,
   onRemoveApp,
   onRemoveBatch,
+  contextMenuCallbacks,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | AppKind>('all');
   const [groupFilter, setGroupFilter] = useState<string>('all');
@@ -486,6 +494,14 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                 <div
                   key={app.id}
                   className={`ap-mgr-row ${checked ? 'is-checked' : ''}`}
+                  onContextMenu={(e) => {
+                    if (!contextMenuCallbacks) return;
+                    openContextMenu(
+                      e,
+                      buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                      { ariaLabel: `${app.name} 上下文菜单` },
+                    );
+                  }}
                 >
                   <div className="ap-mgr-row-left">
                     <input

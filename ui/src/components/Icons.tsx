@@ -231,3 +231,70 @@ export const IconExternal: React.FC<IconProps> = ({ size = 12, className }) => (
     />
   </svg>
 );
+
+export const IconTerminal: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.3" />
+    <path
+      d="M4.6 6.2L6.8 8L4.6 9.8M8.2 9.8H11.2"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const IconCopy: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.6" stroke="currentColor" strokeWidth="1.3" />
+    <path
+      d="M3.8 10.6H3.5C2.8 10.6 2.3 10.1 2.3 9.4V3.5C2.3 2.8 2.8 2.3 3.5 2.3H9.4C10.1 2.3 10.6 2.8 10.6 3.5V3.8"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const IconLocate: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <circle cx="8" cy="8" r="4.2" stroke="currentColor" strokeWidth="1.3" />
+    <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+    <path
+      d="M8 1.8V3.6M8 12.4V14.2M1.8 8H3.6M12.4 8H14.2"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const IconStar: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M8 2.2L9.75 5.75L13.65 6.32L10.82 9.07L11.49 12.95L8 11.12L4.51 12.95L5.18 9.07L2.35 6.32L6.25 5.75L8 2.2Z"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const IconStarFilled: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" className={className}>
+    <path d="M8 1.9L9.88 5.7L14.08 6.31L11.04 9.27L11.76 13.45L8 11.47L4.24 13.45L4.96 9.27L1.92 6.31L6.12 5.7L8 1.9Z" />
+  </svg>
+);
+
+export const IconArrowRight: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M3.5 8H12.2M8.7 4.3L12.4 8l-3.7 3.7"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

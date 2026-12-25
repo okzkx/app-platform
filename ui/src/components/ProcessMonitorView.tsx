@@ -9,6 +9,11 @@ import {
   type ProcessNodeDto,
   type RuntimeOverviewSnapshot,
 } from '../types';
+import { useContextMenu } from './ContextMenu';
+import {
+  buildAppContextMenuItems,
+  type AppContextMenuCallbacks,
+} from './appContextMenu';
 import { IconRefresh, IconStop } from './Icons';
 
 interface ProcessMonitorViewProps {
@@ -21,6 +26,7 @@ interface ProcessMonitorViewProps {
   onKillTreeApp: (appId: string, pid?: number | null) => Promise<void>;
   onRestartApp: (appId: string) => Promise<void>;
   onBatchGracefulClose: (appIds: string[]) => Promise<void>;
+  contextMenuCallbacks?: AppContextMenuCallbacks;
 }
 
 type SortKey = 'memory' | 'cpu' | 'uptime' | 'name';
@@ -149,7 +155,9 @@ export const ProcessMonitorView: React.FC<ProcessMonitorViewProps> = ({
   onKillTreeApp,
   onRestartApp,
   onBatchGracefulClose,
+  contextMenuCallbacks,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('memory');
   const [onlyActive, setOnlyActive] = useState(true);
@@ -313,7 +321,17 @@ export const ProcessMonitorView: React.FC<ProcessMonitorViewProps> = ({
             const active = rt.totalProcessCount > 0;
             return (
               <div key={app.id} className="ap-proc-app-box">
-                <div className="ap-proc-app-head">
+                <div
+                  className="ap-proc-app-head"
+                  onContextMenu={(e) => {
+                    if (!contextMenuCallbacks) return;
+                    openContextMenu(
+                      e,
+                      buildAppContextMenuItems(app, rt, rt.mcpEmbeddedActive, contextMenuCallbacks),
+                      { ariaLabel: `${app.name} 上下文菜单` },
+                    );
+                  }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
                     {active && (
                       <input

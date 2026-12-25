@@ -7,6 +7,11 @@ import {
   type RuntimeOverviewSnapshot,
   type WorkSet,
 } from '../types';
+import { useContextMenu } from './ContextMenu';
+import {
+  buildAppContextMenuItems,
+  type AppContextMenuCallbacks,
+} from './appContextMenu';
 import { IconPin, IconPinFilled, IconPlay, IconPlus, IconStop } from './Icons';
 
 interface OverviewViewProps {
@@ -27,6 +32,7 @@ interface OverviewViewProps {
   onLaunchWorkSet?: (workSetId: string) => void;
   onCloseWorkSet?: (workSetId: string) => void;
   busyWorkSetId?: string | null;
+  contextMenuCallbacks?: AppContextMenuCallbacks;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -47,7 +53,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onLaunchWorkSet,
   onCloseWorkSet,
   busyWorkSetId = null,
+  contextMenuCallbacks,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [onlyRunning, setOnlyRunning] = useState(false);
 
@@ -262,6 +270,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         className={`ap-card ap-ov-app-card ${
                           isRunning ? 'st-running' : isEmbedded ? 'st-embedded' : ''
                         }`}
+                        onContextMenu={(e) => {
+                          if (!contextMenuCallbacks) return;
+                          openContextMenu(
+                            e,
+                            buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                            { ariaLabel: `${app.name} 上下文菜单` },
+                          );
+                        }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                           <div className="ap-app-icon" style={{ width: 34, height: 34, fontSize: 14 }}>

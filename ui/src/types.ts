@@ -3,8 +3,16 @@
 export type AppKind = 'source_exe' | 'tauri_mcp' | 'tauri_source' | 'desktop_exe';
 export type ThemeId = 'light' | 'dark' | 'warm_beige';
 export type MainView = 'workbench' | 'manage' | 'processes' | 'overview';
-export type SidebarFilter = 'all' | 'running' | 'embedded' | 'source_exe' | 'desktop_exe' | 'tauri';
-export type SidebarSort = 'default' | 'running_first' | 'recent' | 'name_asc';
+export type SidebarFilter =
+  | 'all'
+  | 'pinned'
+  | 'running'
+  | 'embedded'
+  | 'source_exe'
+  | 'desktop_exe'
+  | 'tauri';
+export type SidebarSort = 'default' | 'running_first' | 'recent' | 'name_asc' | 'group';
+export type McpDataDirMode = 'share_native' | 'isolated_sandbox';
 export type ExitProcessPolicy = 'keep_external_stop_managed' | 'graceful_close_platform_launched';
 
 export const MIN_UI_ZOOM = 0.8;
@@ -167,6 +175,7 @@ export interface AppPreferences {
   exitProcessPolicy: ExitProcessPolicy;
   minimizeToTray: boolean;
   mcpKeepaliveLimit: number;
+  mcpDataDirMode: McpDataDirMode;
   pollIntervalMs: number;
 }
 
@@ -384,5 +393,6 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   exitProcessPolicy: 'keep_external_stop_managed',
   minimizeToTray: false,
   mcpKeepaliveLimit: 5,
+  mcpDataDirMode: 'share_native',
   pollIntervalMs: 1500,
 };
