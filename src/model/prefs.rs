@@ -30,6 +30,7 @@ pub enum MainView {
 pub enum SidebarFilter {
     #[default]
     All,
+    Pinned,
     Running,
     Embedded,
     SourceExe,
@@ -45,6 +46,19 @@ pub enum SidebarSort {
     RunningFirst,
     Recent,
     NameAsc,
+    Group,
+}
+
+/// 右侧 MCP 内嵌服务 `${PLUGIN_DATA}` 数据目录策略：
+/// - `ShareNative`（默认）：对齐 Antigravity 宿主将 `${PLUGIN_DATA}` 展开为空，
+///   让双宿应用回落各自原生数据目录，与独立桌面窗口共享同一份序列化数据。
+/// - `IsolatedSandbox`：按应用 ID 分配 `%LOCALAPPDATA%\app-platform\mcp-data\<app_id>\` 隔离沙箱目录。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum McpDataDirMode {
+    #[default]
+    ShareNative,
+    IsolatedSandbox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -77,6 +91,7 @@ pub struct AppPreferences {
     pub exit_process_policy: ExitProcessPolicy,
     pub minimize_to_tray: bool,
     pub mcp_keepalive_limit: usize,
+    pub mcp_data_dir_mode: McpDataDirMode,
     pub poll_interval_ms: u64,
 }
 
@@ -99,6 +114,7 @@ impl Default for AppPreferences {
             exit_process_policy: ExitProcessPolicy::KeepExternalStopManaged,
             minimize_to_tray: false,
             mcp_keepalive_limit: 5,
+            mcp_data_dir_mode: McpDataDirMode::ShareNative,
             poll_interval_ms: 1500,
         }
     }
@@ -213,5 +229,17 @@ mod tests {
         assert_eq!(json, r#""manage""#);
         let parsed: MainView = serde_json::from_str(r#""manage""#).unwrap();
         assert_eq!(parsed, MainView::Manage);
+    }
+
+    #[test]
+    fn defaults_mcp_data_dir_mode_to_share_native_for_legacy_prefs() {
+        let parsed: AppPreferences = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(parsed.mcp_data_dir_mode, McpDataDirMode::ShareNative);
+        assert_eq!(serde_json::to_string(&SidebarFilter::Pinned).unwrap(), r#""pinned""#);
+        assert_eq!(serde_json::to_string(&SidebarSort::Group).unwrap(), r#""group""#);
+        assert_eq!(
+            serde_json::to_string(&McpDataDirMode::IsolatedSandbox).unwrap(),
+            r#""isolated_sandbox""#
+        );
     }
 }

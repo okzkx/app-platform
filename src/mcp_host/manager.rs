@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::launcher::{AppLauncher, LogStream};
 use crate::mcp_host::config::resolve_mcp_server_spec;
 use crate::mcp_host::session::{DEFAULT_CALL_TIMEOUT, DEFAULT_HANDSHAKE_TIMEOUT, McpSession};
-use crate::model::{AppEntry, AppKind};
+use crate::model::{AppEntry, AppKind, McpDataDirMode};
 use crate::process::ProcessMonitor;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +43,7 @@ pub struct McpSessionSummaryDto {
 
 struct ManagedEntry {
     session: Arc<McpSession>,
+    data_dir_mode: McpDataDirMode,
     last_used: Instant,
 }
 
@@ -66,21 +67,22 @@ impl McpHostManager {
         launcher: &AppLauncher,
         monitor: &ProcessMonitor,
         keepalive_limit: usize,
+        data_dir_mode: McpDataDirMode,
     ) -> Result<McpEmbeddedSessionDto> {
         if app.kind != AppKind::TauriMcp {
             bail!("应用「{}」尚未配置 SEP-1865 MCP 协议，无法内嵌运行", app.name);
         }
 
-        // 先检查是否已有存活会话可直接秒切复用
+        // 先检查是否已有同数据策略的存活会话可直接秒切复用
         let mut stale_to_drop: Option<Arc<McpSession>> = None;
         {
             let mut guard = self.sessions.lock().map_err(|_| anyhow::anyhow!("MCP 锁异常"))?;
             if let Some(entry) = guard.get_mut(&app.id) {
-                if entry.session.is_alive() {
+                if entry.session.is_alive() && entry.data_dir_mode == data_dir_mode {
                     entry.last_used = Instant::now();
                     return Ok(session_to_dto(&entry.session));
                 }
-                // 进程已崩溃退出，先移出待清理
+                // 进程已崩溃退出或数据目录策略已变更，先移出待清理
                 if let Some(dead) = guard.remove(&app.id) {
                     stale_to_drop = Some(dead.session);
                 }
@@ -122,7 +124,12 @@ impl McpHostManager {
         }
 
         // 锁外启动子进程并完成握手（绝不持锁阻塞 I/O）
-        let spec = resolve_mcp_server_spec(&app.id, Path::new(&app.root_path), platform_data_dir)?;
+        let spec = resolve_mcp_server_spec(
+            &app.id,
+            Path::new(&app.root_path),
+            platform_data_dir,
+            data_dir_mode,
+        )?;
         let session = McpSession::start(&spec, launcher, DEFAULT_HANDSHAKE_TIMEOUT)?;
         let pid = session.pid();
         let dto = session_to_dto(&session);
@@ -133,6 +140,7 @@ impl McpHostManager {
                 app.id.clone(),
                 ManagedEntry {
                     session,
+                    data_dir_mode,
                     last_used: Instant::now(),
                 },
             );
@@ -156,9 +164,17 @@ impl McpHostManager {
         launcher: &AppLauncher,
         monitor: &ProcessMonitor,
         keepalive_limit: usize,
+        data_dir_mode: McpDataDirMode,
     ) -> Result<McpEmbeddedSessionDto> {
         self.stop_session(&app.id, launcher, monitor);
-        self.ensure_started(app, platform_data_dir, launcher, monitor, keepalive_limit)
+        self.ensure_started(
+            app,
+            platform_data_dir,
+            launcher,
+            monitor,
+            keepalive_limit,
+            data_dir_mode,
+        )
     }
 
     pub fn stop_session(&self, app_id: &str, launcher: &AppLauncher, monitor: &ProcessMonitor) {

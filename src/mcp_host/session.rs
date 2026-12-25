@@ -535,7 +535,7 @@ rl.on('line', (line) => {
             app_id: "app_mock".into(),
             server_name: "mock".into(),
             plugin_root: tmp.path().to_path_buf(),
-            plugin_data_dir: tmp.path().to_path_buf(),
+            plugin_data_dir: None,
             command: "node".into(),
             args: vec![mock_script.to_string_lossy().to_string()],
             env: BTreeMap::new(),

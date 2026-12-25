@@ -1,8 +1,8 @@
 //! 纯 Rust 统一应用平台门面服务（供 Tauri 薄壳与集成测试共用，零桌面外壳耦合）。
 
 use std::collections::HashSet;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -165,6 +165,7 @@ impl AppPlatformService {
 
         if let Some(primary) = windows.first() {
             let ok = focus_and_restore_window(primary.hwnd);
+            let _ = self.store.touch_app_opened(&app.id);
             self.monitor.record_event(
                 &app.id,
                 &app.name,
@@ -445,17 +446,14 @@ impl AppPlatformService {
             .iter_mut()
             .find(|a| a.id == app_id)
             .with_context(|| format!("未找到 MCP 应用：{app_id}"))?;
-        let limit = self
-            .store
-            .load_preferences()
-            .map(|p| p.mcp_keepalive_limit)
-            .unwrap_or(5);
+        let prefs = self.store.load_preferences().unwrap_or_default();
         let dto = self.mcp_host.ensure_started(
             app,
             self.store.data_dir(),
             &self.launcher,
             &self.monitor,
-            limit,
+            prefs.mcp_keepalive_limit,
+            prefs.mcp_data_dir_mode,
         )?;
         app.last_opened_at = Some(chrono::Utc::now().timestamp());
         let _ = self.store.save_registry(&reg);
@@ -464,24 +462,23 @@ impl AppPlatformService {
     }
 
     pub fn mcp_restart(&self, app_id: &str) -> Result<McpEmbeddedSessionDto> {
-        let reg = self.store.load_registry()?;
+        let mut reg = self.store.load_registry()?;
         let app = reg
             .apps
-            .iter()
+            .iter_mut()
             .find(|a| a.id == app_id)
             .with_context(|| format!("未找到 MCP 应用：{app_id}"))?;
-        let limit = self
-            .store
-            .load_preferences()
-            .map(|p| p.mcp_keepalive_limit)
-            .unwrap_or(5);
+        let prefs = self.store.load_preferences().unwrap_or_default();
         let dto = self.mcp_host.restart_session(
             app,
             self.store.data_dir(),
             &self.launcher,
             &self.monitor,
-            limit,
+            prefs.mcp_keepalive_limit,
+            prefs.mcp_data_dir_mode,
         )?;
+        app.last_opened_at = Some(chrono::Utc::now().timestamp());
+        let _ = self.store.save_registry(&reg);
         let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
         Ok(dto)
     }
@@ -670,6 +667,11 @@ impl AppPlatformService {
     pub fn toggle_pin(&self, app_id: &str) -> Result<AppRegistryData> {
         self.store.toggle_pin(app_id)?;
         self.store.load_registry()
+    }
+
+    /// 刷新应用的最近使用时间并返回最新清册，驱动侧栏「最近使用」排序实时同步。
+    pub fn touch_app_opened(&self, app_id: &str) -> Result<AppRegistryData> {
+        self.store.touch_app_opened(app_id)
     }
 
     pub fn add_group(&self, group_name: &str) -> Result<AppRegistryData> {
@@ -1011,8 +1013,42 @@ impl AppPlatformService {
         self.mcp_host.cached_html(app_id)
     }
 
-    /// 在 Windows 资源管理器中定位文件或打开目录（附带防黑窗标记）。
+    /// 在系统资源管理器中直接打开目录（若目标为文件，则自动定位并高亮选中）。
     pub fn open_in_explorer(&self, raw_path: &str) -> Result<()> {
+        let p = Path::new(raw_path);
+        if !p.exists() {
+            bail!("目标路径不存在：{raw_path}");
+        }
+        if !p.is_dir() {
+            return self.reveal_in_explorer(raw_path);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let clean = normalize_path_str(p);
+            let mut cmd = Command::new("explorer.exe");
+            cmd.arg(&clean)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd.spawn()
+                .with_context(|| format!("打开资源管理器失败：{raw_path}"))?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Command::new("xdg-open")
+                .arg(p)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .with_context(|| format!("打开文件管理器失败：{raw_path}"))?;
+            Ok(())
+        }
+    }
+
+    /// 在系统资源管理器中打开父目录并高亮定位指定文件或文件夹。
+    pub fn reveal_in_explorer(&self, raw_path: &str) -> Result<()> {
         let p = Path::new(raw_path);
         if !p.exists() {
             bail!("目标路径不存在：{raw_path}");
@@ -1020,22 +1056,85 @@ impl AppPlatformService {
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let clean = normalize_path_str(p);
             let mut cmd = Command::new("explorer.exe");
-            if p.is_file() {
-                cmd.arg(format!("/select,{}", normalize_path_str(p)));
-            } else {
-                cmd.arg(normalize_path_str(p));
-            }
-            cmd.creation_flags(CREATE_NO_WINDOW);
+            // Windows explorer /select,"<path>" 须用 raw_arg 避免自动转义破坏含空格路径引号
+            cmd.raw_arg(format!("/select,\"{clean}\""))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
             cmd.spawn()
-                .with_context(|| format!("打开资源管理器失败：{raw_path}"))?;
+                .with_context(|| format!("在资源管理器中定位失败：{raw_path}"))?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = Command::new("xdg-open").arg(p).spawn();
+            let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
+            Command::new("xdg-open")
+                .arg(dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .with_context(|| format!("在文件管理器中定位失败：{raw_path}"))?;
             Ok(())
+        }
+    }
+
+    /// 在系统终端中打开指定目录（若传入文件则自动定位其所在父目录）。
+    pub fn open_in_terminal(&self, raw_path: &str) -> Result<()> {
+        let dir = resolve_terminal_dir(Path::new(raw_path))?;
+        #[cfg(target_os = "windows")]
+        {
+            use std::io::ErrorKind;
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+            let clean = normalize_path_str(&dir);
+            // 优先 Windows Terminal，不可用时按独立控制台安全回退 pwsh / powershell / cmd
+            match Command::new("wt.exe")
+                .arg("-d")
+                .arg(&clean)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(_) => return Ok(()),
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(_) => {}
+            }
+
+            let fallbacks: &[(&str, &[&str])] = &[
+                ("pwsh.exe", &["-NoExit"]),
+                ("powershell.exe", &["-NoExit"]),
+                ("cmd.exe", &[]),
+            ];
+            let mut last_err = None;
+            for (prog, args) in fallbacks {
+                let mut cmd = Command::new(prog);
+                cmd.args(*args)
+                    .current_dir(&clean)
+                    .creation_flags(CREATE_NEW_CONSOLE)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                match cmd.spawn() {
+                    Ok(_) => return Ok(()),
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            bail!(
+                "打开系统终端失败：{}",
+                last_err
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "未找到可用终端程序".to_string())
+            )
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = dir;
+            bail!("当前平台暂未配置系统终端启动器")
         }
     }
 
@@ -1052,6 +1151,21 @@ impl AppPlatformService {
     }
 }
 
+/// 解析系统终端有效工作目录：目录原样返回，文件自动取其父目录。
+pub fn resolve_terminal_dir(path: &Path) -> Result<PathBuf> {
+    if !path.exists() {
+        bail!("目标路径不存在：{}", path.display());
+    }
+    if path.is_dir() {
+        return Ok(path.to_path_buf());
+    }
+    let parent = path.parent().context("无法解析目标文件的父目录")?;
+    if !parent.is_dir() {
+        bail!("父目录不存在或不可访问：{}", parent.display());
+    }
+    Ok(parent.to_path_buf())
+}
+
 fn effective_icon_source(app: &AppEntry) -> String {
     if let Some(ref mcp) = app.mcp
         && let Some(ref exe) = mcp.standalone_exe
@@ -1065,7 +1179,7 @@ fn effective_icon_source(app: &AppEntry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::AppKind;
+    use crate::model::{AppKind, McpDataDirMode};
     use tempfile::TempDir;
 
     #[test]
@@ -1235,5 +1349,40 @@ mod tests {
 
         let reg = svc.add_group("AI 工具").unwrap();
         assert!(reg.groups.contains(&"AI 工具".to_string()));
+    }
+
+    #[test]
+    fn touches_app_opened_and_resolves_terminal_dir_safely() {
+        let state_tmp = TempDir::new().unwrap();
+        let app_tmp = TempDir::new().unwrap();
+        let app_dir = app_tmp.path().join("demo_touch");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        let exe = app_dir.join("Tool.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        let added = svc
+            .add_app_from_path(&app_dir.to_string_lossy(), None, None)
+            .unwrap();
+        assert!(added.app.last_opened_at.is_none());
+
+        let updated = svc.touch_app_opened(&added.app.id).unwrap();
+        let found = updated.apps.iter().find(|a| a.id == added.app.id).unwrap();
+        assert!(found.last_opened_at.is_some());
+
+        // 文件自动归到父目录，不存在路径明确报错
+        assert_eq!(resolve_terminal_dir(&exe).unwrap(), app_dir);
+        assert_eq!(resolve_terminal_dir(&app_dir).unwrap(), app_dir);
+        assert!(resolve_terminal_dir(&app_dir.join("missing.exe")).is_err());
+
+        // 默认 MCP 数据策略为 ShareNative
+        assert_eq!(
+            svc.get_preferences().unwrap().mcp_data_dir_mode,
+            McpDataDirMode::ShareNative
+        );
     }
 }

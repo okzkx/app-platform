@@ -154,6 +154,19 @@ impl RegistryStore {
         Ok(cloned)
     }
 
+    /// 刷新指定应用的最近使用时间（点击进入、启动或右侧直显时调用，驱动「最近使用」排序）。
+    pub fn touch_app_opened(&self, app_id: &str) -> Result<AppRegistryData> {
+        let mut data = self.load_registry()?;
+        let found = data
+            .apps
+            .iter_mut()
+            .find(|a| a.id == app_id)
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+        found.last_opened_at = Some(Utc::now().timestamp());
+        self.save_registry(&data)?;
+        Ok(data)
+    }
+
     pub fn add_group(&self, group_name: &str) -> Result<AppRegistryData> {
         let clean = group_name.trim();
         if clean.is_empty() {
