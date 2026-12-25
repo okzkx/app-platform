@@ -9,6 +9,7 @@ import {
   clampUiZoom,
   type AppPreferences,
   type ExitProcessPolicy,
+  type McpDataDirMode,
   type SidebarSort,
   type ThemeId,
 } from '../types';
@@ -126,6 +127,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       exitProcessPolicy: DEFAULT_PREFERENCES.exitProcessPolicy,
       minimizeToTray: DEFAULT_PREFERENCES.minimizeToTray,
       mcpKeepaliveLimit: DEFAULT_PREFERENCES.mcpKeepaliveLimit,
+      mcpDataDirMode: DEFAULT_PREFERENCES.mcpDataDirMode,
       pollIntervalMs: DEFAULT_PREFERENCES.pollIntervalMs,
     });
     setConfirmReset(false);
@@ -394,10 +396,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     value={prefs.sidebarSort}
                     onChange={(e) => onUpdatePrefs({ sidebarSort: e.target.value as SidebarSort })}
                   >
-                    <option value="default">默认排序（置顶优先 + 添加顺序）</option>
-                    <option value="running_first">运行优先（正在运行的应用排最前）</option>
-                    <option value="recent">最近使用（按最近打开/启动倒序）</option>
-                    <option value="name_asc">名称 A-Z</option>
+                    <option value="recent">最近使用（收藏置顶优先 + 最近打开/启动倒序）</option>
+                    <option value="running_first">运行优先（收藏置顶优先 + 运行中排最前）</option>
+                    <option value="default">默认顺序（收藏置顶优先 + 添加顺序）</option>
+                    <option value="name_asc">名称 A-Z（收藏置顶优先）</option>
+                    <option value="group">按分组归类（收藏置顶优先）</option>
                   </select>
                 </div>
 
@@ -488,6 +491,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   />
                   <span className="ap-settings-hint">
                     修改后即时热生效，无需重启；窗口隐藏或失焦时自动降频 3 倍省电。
+                  </span>
+                </div>
+
+                <div className="ap-settings-divider" />
+
+                <div className="ap-field">
+                  <label htmlFor="ap-setting-mcp-data-mode">右侧 MCP 直显数据目录策略</label>
+                  <select
+                    id="ap-setting-mcp-data-mode"
+                    className="ap-select"
+                    value={prefs.mcpDataDirMode}
+                    onChange={(e) =>
+                      onUpdatePrefs({ mcpDataDirMode: e.target.value as McpDataDirMode })
+                    }
+                  >
+                    <option value="share_native">
+                      共享应用原生数据目录（推荐默认 · 与独立窗口和 AGY 同步）
+                    </option>
+                    <option value="isolated_sandbox">
+                      按应用独立沙箱隔离（写入 app-platform\mcp-data）
+                    </option>
+                  </select>
+                  <span className="ap-settings-hint">
+                    默认对齐 Antigravity 宿主将 {'${PLUGIN_DATA}'} 展开为空，右侧直显与应用独立窗口共享同一份清册与配置；切换后重启已开启的内嵌服务即可生效。
                   </span>
                 </div>
 

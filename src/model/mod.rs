@@ -9,8 +9,8 @@ pub use app::{
     DetectedAppCandidate, FreshnessInfo, LaunchProfile, McpMeta, PeMetadata, WorkSet,
 };
 pub use prefs::{
-    AppPreferences, DisplayRect, ExitProcessPolicy, MainView, SafeWindowBounds, SidebarFilter,
-    SidebarSort, ThemeId, clamp_ui_zoom, sanitize_window_bounds,
+    AppPreferences, DisplayRect, ExitProcessPolicy, MainView, McpDataDirMode, SafeWindowBounds,
+    SidebarFilter, SidebarSort, ThemeId, clamp_ui_zoom, sanitize_window_bounds,
 };
 pub use process::{
     AppRuntimeSnapshot, LaunchSource, ProcessActionResult, ProcessEventRecord, ProcessNodeDto,
