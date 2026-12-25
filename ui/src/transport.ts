@@ -52,6 +52,7 @@ export interface AppPlatformTransport {
   updateApp(entry: AppEntry): Promise<AppRegistryData>;
   removeApp(appId: string): Promise<AppRegistryData>;
   togglePin(appId: string): Promise<AppRegistryData>;
+  touchAppOpened(appId: string): Promise<AppRegistryData>;
   addGroup(groupName: string): Promise<AppRegistryData>;
   getAppReadme(appId: string): Promise<AppReadmeDto>;
   readAppReadmeAsset(appId: string, relativeSrc: string): Promise<AppReadmeAssetDto>;
@@ -59,6 +60,8 @@ export interface AppPlatformTransport {
   getPreferences(): Promise<AppPreferences>;
   savePreferences(prefs: AppPreferences): Promise<AppPreferences>;
   openInExplorer(path: string): Promise<void>;
+  revealInExplorer(path: string): Promise<void>;
+  openInTerminal(path: string): Promise<void>;
   launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance>;
   getAppLogs(appId: string, sinceSeq?: number | null, limit?: number | null): Promise<LogSnapshot>;
   clearAppLogs(appId: string): Promise<void>;
@@ -145,6 +148,10 @@ class TauriAppTransport implements AppPlatformTransport {
     return invoke<AppRegistryData>('app_toggle_pin', { appId });
   }
 
+  touchAppOpened(appId: string): Promise<AppRegistryData> {
+    return invoke<AppRegistryData>('app_touch_opened', { appId });
+  }
+
   addGroup(groupName: string): Promise<AppRegistryData> {
     return invoke<AppRegistryData>('app_add_group', { groupName });
   }
@@ -171,6 +178,14 @@ class TauriAppTransport implements AppPlatformTransport {
 
   openInExplorer(path: string): Promise<void> {
     return invoke<void>('app_open_in_explorer', { path });
+  }
+
+  revealInExplorer(path: string): Promise<void> {
+    return invoke<void>('app_reveal_in_explorer', { path });
+  }
+
+  openInTerminal(path: string): Promise<void> {
+    return invoke<void>('app_open_in_terminal', { path });
   }
 
   launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance> {
@@ -441,6 +456,12 @@ class MemoryPreviewTransport implements AppPlatformTransport {
     return structuredClone(this.registry);
   }
 
+  async touchAppOpened(appId: string): Promise<AppRegistryData> {
+    const found = this.registry.apps.find((a) => a.id === appId);
+    if (found) found.lastOpenedAt = Math.floor(Date.now() / 1000);
+    return structuredClone(this.registry);
+  }
+
   async addGroup(groupName: string): Promise<AppRegistryData> {
     const clean = groupName.trim();
     if (clean && !this.registry.groups.includes(clean)) {
@@ -485,6 +506,10 @@ class MemoryPreviewTransport implements AppPlatformTransport {
   }
 
   async openInExplorer(): Promise<void> {}
+
+  async revealInExplorer(): Promise<void> {}
+
+  async openInTerminal(): Promise<void> {}
 
   async launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance> {
     return {

@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use app_platform::cli::CliOptions;
 use app_platform::launcher::{AppLauncher, LogStream};
+use app_platform::model::McpDataDirMode;
 use app_platform::service::AppPlatformService;
 use tempfile::TempDir;
 
@@ -85,9 +86,10 @@ fn stress_multi_mcp_lru_eviction_and_zero_residue_cleanup() {
     })
     .unwrap();
 
-    // 显式收紧 LRU 保活上限为 1，验证连续打开两个真实 MCP 应用自动淘汰旧会话
+    // 显式收紧 LRU 保活上限为 1，并在沙箱隔离模式下验证连续打开两个真实 MCP 应用自动淘汰旧会话
     let mut prefs = svc.get_preferences().unwrap();
     prefs.mcp_keepalive_limit = 1;
+    prefs.mcp_data_dir_mode = McpDataDirMode::IsolatedSandbox;
     svc.save_preferences(prefs).unwrap();
 
     let pm = svc

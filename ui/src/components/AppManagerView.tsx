@@ -6,18 +6,23 @@ import {
   type AppKind,
   type AppRuntimeSnapshot,
 } from '../types';
+import { useContextMenu } from './ContextMenu';
+import {
+  buildAppContextMenuItems,
+  type AppContextMenuCallbacks,
+} from './appContextMenu';
 import {
   IconBook,
   IconEmbed,
   IconFolder,
   IconManage,
-  IconPin,
-  IconPinFilled,
   IconPlay,
   IconPlus,
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconStar,
+  IconStarFilled,
   IconX,
 } from './Icons';
 
@@ -40,6 +45,7 @@ interface AppManagerViewProps {
   onAddGroup: (groupName: string) => Promise<void>;
   onRemoveApp: (appId: string, name: string) => Promise<void>;
   onRemoveBatch: (items: Array<{ id: string; name: string }>) => Promise<void>;
+  contextMenuCallbacks?: AppContextMenuCallbacks;
 }
 
 export const AppManagerView: React.FC<AppManagerViewProps> = ({
@@ -61,7 +67,9 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
   onAddGroup,
   onRemoveApp,
   onRemoveBatch,
+  contextMenuCallbacks,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | AppKind>('all');
   const [groupFilter, setGroupFilter] = useState<string>('all');
@@ -486,6 +494,14 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                 <div
                   key={app.id}
                   className={`ap-mgr-row ${checked ? 'is-checked' : ''}`}
+                  onContextMenu={(e) => {
+                    if (!contextMenuCallbacks) return;
+                    openContextMenu(
+                      e,
+                      buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                      { ariaLabel: `${app.name} 上下文菜单` },
+                    );
+                  }}
                 >
                   <div className="ap-mgr-row-left">
                     <input
@@ -496,12 +512,12 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                     />
                     <button
                       type="button"
-                      className={`ap-icon-btn ap-sb-icon-btn ${app.pinned ? 'is-active' : ''}`}
+                      className={`ap-icon-btn ap-sb-icon-btn ${app.pinned ? 'ap-star-active' : ''}`}
                       onClick={() => void onTogglePin(app.id)}
-                      title={app.pinned ? '取消置顶' : '置顶到列表最前'}
-                      aria-label={app.pinned ? `取消置顶 ${app.name}` : `置顶 ${app.name}`}
+                      title={app.pinned ? '取消收藏置顶' : '收藏置顶到列表最前'}
+                      aria-label={app.pinned ? `取消收藏置顶 ${app.name}` : `收藏置顶 ${app.name}`}
                     >
-                      {app.pinned ? <IconPinFilled size={11} /> : <IconPin size={11} />}
+                      {app.pinned ? <IconStarFilled size={12} /> : <IconStar size={12} />}
                     </button>
                     <div className="ap-app-icon" style={{ width: 28, height: 28 }}>
                       {app.peMeta.iconDataUrl ? (

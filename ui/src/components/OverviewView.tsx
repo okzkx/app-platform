@@ -7,7 +7,12 @@ import {
   type RuntimeOverviewSnapshot,
   type WorkSet,
 } from '../types';
-import { IconPin, IconPinFilled, IconPlay, IconPlus, IconStop } from './Icons';
+import { useContextMenu } from './ContextMenu';
+import {
+  buildAppContextMenuItems,
+  type AppContextMenuCallbacks,
+} from './appContextMenu';
+import { IconPlay, IconPlus, IconStar, IconStarFilled, IconStop } from './Icons';
 
 interface OverviewViewProps {
   apps: AppEntry[];
@@ -27,6 +32,7 @@ interface OverviewViewProps {
   onLaunchWorkSet?: (workSetId: string) => void;
   onCloseWorkSet?: (workSetId: string) => void;
   busyWorkSetId?: string | null;
+  contextMenuCallbacks?: AppContextMenuCallbacks;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -47,7 +53,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onLaunchWorkSet,
   onCloseWorkSet,
   busyWorkSetId = null,
+  contextMenuCallbacks,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [onlyRunning, setOnlyRunning] = useState(false);
 
@@ -262,6 +270,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         className={`ap-card ap-ov-app-card ${
                           isRunning ? 'st-running' : isEmbedded ? 'st-embedded' : ''
                         }`}
+                        onContextMenu={(e) => {
+                          if (!contextMenuCallbacks) return;
+                          openContextMenu(
+                            e,
+                            buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                            { ariaLabel: `${app.name} 上下文菜单` },
+                          );
+                        }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                           <div className="ap-app-icon" style={{ width: 34, height: 34, fontSize: 14 }}>
@@ -300,12 +316,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           </div>
                           <button
                             type="button"
-                            className="ap-icon-btn"
+                            className={`ap-icon-btn ${app.pinned ? 'ap-star-active' : ''}`}
                             onClick={() => onTogglePin(app.id)}
-                            title={app.pinned ? '取消置顶' : '置顶此应用'}
-                            aria-label={app.pinned ? `取消置顶 ${app.name}` : `置顶 ${app.name}`}
+                            title={app.pinned ? '取消收藏置顶' : '收藏置顶'}
+                            aria-label={app.pinned ? `取消收藏置顶 ${app.name}` : `收藏置顶 ${app.name}`}
                           >
-                            {app.pinned ? <IconPinFilled size={12} /> : <IconPin size={12} />}
+                            {app.pinned ? <IconStarFilled size={13} /> : <IconStar size={13} />}
                           </button>
                         </div>
 

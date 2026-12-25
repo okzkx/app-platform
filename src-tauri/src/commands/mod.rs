@@ -104,6 +104,17 @@ pub fn app_toggle_pin(
 }
 
 #[tauri::command]
+pub fn app_touch_opened(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<AppRegistryData, String> {
+    state
+        .service
+        .touch_app_opened(&app_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn app_add_group(
     state: State<'_, AppState>,
     group_name: String,
@@ -168,10 +179,29 @@ pub fn app_save_preferences(
 }
 
 #[tauri::command]
-pub fn app_open_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
-    state
-        .service
-        .open_in_explorer(&path)
+pub async fn app_open_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.open_in_explorer(&path))
+        .await
+        .map_err(|e| format!("打开资源管理器任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.reveal_in_explorer(&path))
+        .await
+        .map_err(|e| format!("定位文件任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_open_in_terminal(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.open_in_terminal(&path))
+        .await
+        .map_err(|e| format!("打开系统终端任务异常：{e}"))?
         .map_err(|e| e.to_string())
 }
 

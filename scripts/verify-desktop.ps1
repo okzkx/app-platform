@@ -7,6 +7,7 @@ param(
   [string]$SelectedAppId = 'app_demo_bevy',
   [string]$Theme = 'light',
   [double]$Zoom = 1.0,
+  [string]$SidebarSort = 'recent',
   [switch]$OpenSettings,
   [int]$WaitSeconds = 5
 )
@@ -87,10 +88,11 @@ function Invoke-SinglePerspective(
     activeView = $ActiveView
     selectedAppId = $selApp
     sidebarFilter = 'all'
-    sidebarSort = 'default'
+    sidebarSort = $SidebarSort
     exitProcessPolicy = 'keep_external_stop_managed'
     minimizeToTray = $false
     mcpKeepaliveLimit = 5
+    mcpDataDirMode = 'share_native'
     pollIntervalMs = 1500
   }
   $utf8 = [System.Text.UTF8Encoding]::new($false)
@@ -129,6 +131,7 @@ function Invoke-SinglePerspective(
         note = 'Rust 源码渲染器主样例'
         pinned = $true
         addedAt = 1766500000
+        lastOpenedAt = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 120)
       }
     }
     if (Test-Path -LiteralPath 'C:\Program Files\Everything\Everything.exe') {
@@ -211,6 +214,7 @@ function Invoke-SinglePerspective(
         note = '已接入 SEP-1865 MCP 右侧直显样板'
         pinned = $true
         addedAt = 1766500020
+        lastOpenedAt = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 15)
       }
     }
     if (Test-Path -LiteralPath 'F:\Pook\dsh_dashboard\mcp_config.json') {

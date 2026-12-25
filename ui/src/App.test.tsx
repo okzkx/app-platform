@@ -173,6 +173,14 @@ function createMockHarness(
       };
       return structuredClone(registry);
     }),
+    touchAppOpened: vi.fn(async (id: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      registry = {
+        ...registry,
+        apps: registry.apps.map((a) => (a.id === id ? { ...a, lastOpenedAt: now } : a)),
+      };
+      return structuredClone(registry);
+    }),
     addGroup: vi.fn(async (groupName: string) => {
       const clean = groupName.trim();
       if (clean && !registry.groups.includes(clean)) {
@@ -205,6 +213,8 @@ function createMockHarness(
       return structuredClone(prefs);
     }),
     openInExplorer: vi.fn(async () => {}),
+    revealInExplorer: vi.fn(async () => {}),
+    openInTerminal: vi.fn(async () => {}),
     launchApp: vi.fn(async (appId: string) => ({
       pid: 4321,
       appId,
@@ -595,6 +605,58 @@ describe('App workbench shell', () => {
     expect(manageEntry).toHaveAttribute('aria-current', 'page');
     expect(transport.savePreferences).toHaveBeenLastCalledWith(
       expect.objectContaining({ selectedAppId: null, activeView: 'manage' }),
+    );
+  });
+
+  it('supports custom context menu, favorite-pin filtering, real-time recent sorting, and MCP data dir mode setting', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0);
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Projects Mgr')).toBeInTheDocument();
+    });
+
+    // 1. 右键左侧监控应用卡片弹出暖纸自定义菜单，验证在终端中打开与收藏置顶
+    fireEvent.contextMenu(screen.getByText('Projects Mgr'), { clientX: 120, clientY: 220 });
+    expect(screen.getByRole('menu', { name: 'Projects Mgr 上下文菜单' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: '在终端中打开' }));
+    expect(transport.openInTerminal).toHaveBeenCalledWith('F:\\okzkx\\projects-mgr');
+
+    fireEvent.contextMenu(screen.getByText('Projects Mgr'), { clientX: 120, clientY: 220 });
+    fireEvent.click(screen.getByRole('menuitem', { name: '收藏置顶' }));
+    await waitFor(() => {
+      expect(transport.togglePin).toHaveBeenCalledWith('app_pm');
+      expect(screen.getByText('收藏置顶')).toBeInTheDocument();
+      expect(screen.getByText('其他应用')).toBeInTheDocument();
+    });
+
+    // 2. 点击「收藏」筛选芯片仅看已收藏应用
+    fireEvent.click(screen.getByRole('tab', { name: /收藏/ }));
+    expect(screen.getByText('Projects Mgr')).toBeInTheDocument();
+    expect(screen.queryByText('feishu-claude-app')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /全部/ }));
+
+    // 3. 切换显式排序胶囊为「最近使用」，点击应用后实时触发 touchAppOpened 并展示相对时间
+    fireEvent.click(screen.getByRole('button', { name: /排序方式/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /最近使用/ }));
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sidebarSort: 'recent' }),
+    );
+
+    fireEvent.click(screen.getByText('feishu-claude-app'));
+    await waitFor(() => {
+      expect(transport.touchAppOpened).toHaveBeenCalledWith('app_feishu');
+      expect(screen.getAllByText(/刚刚/).length).toBeGreaterThan(0);
+    });
+
+    // 4. 打开设置面板「性能与内嵌」切换 MCP 数据目录策略为沙箱隔离并持久化
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+    fireEvent.click(screen.getByRole('tab', { name: '性能与内嵌' }));
+    const modeSelect = screen.getByLabelText('右侧 MCP 直显数据目录策略');
+    expect(modeSelect).toHaveValue('share_native');
+    fireEvent.change(modeSelect, { target: { value: 'isolated_sandbox' } });
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mcpDataDirMode: 'isolated_sandbox' }),
     );
   });
 });

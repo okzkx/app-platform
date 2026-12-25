@@ -1,5 +1,7 @@
 import React from 'react';
 import { formatMemoryMb, themeLabel, type ThemeId } from '../types';
+import { useContextMenu, type ContextMenuEntry } from './ContextMenu';
+import { IconCopy, IconFolder, IconSettings } from './Icons';
 
 interface StatusBarProps {
   totalApps: number;
@@ -10,6 +12,8 @@ interface StatusBarProps {
   theme: ThemeId;
   uiZoom: number;
   dataDir: string;
+  onOpenDataDir?: () => void;
+  onCopyDataDir?: () => void;
   onOpenAppearanceSettings?: () => void;
 }
 
@@ -22,8 +26,49 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   theme,
   uiZoom,
   dataDir,
+  onOpenDataDir,
+  onCopyDataDir,
   onOpenAppearanceSettings,
 }) => {
+  const { openContextMenu } = useContextMenu();
+
+  const handleDataDirContextMenu = (e: React.MouseEvent) => {
+    const items: ContextMenuEntry[] = [
+      { kind: 'header', id: 'sb-dir-head', label: '平台私有配置目录', subtitle: dataDir || '%LOCALAPPDATA%\\app-platform' },
+    ];
+    if (onOpenDataDir) {
+      items.push({
+        kind: 'item',
+        id: 'sb-dir-open',
+        label: '在资源管理器中打开目录',
+        icon: <IconFolder size={13} />,
+        onSelect: onOpenDataDir,
+      });
+    }
+    if (onCopyDataDir) {
+      items.push({
+        kind: 'item',
+        id: 'sb-dir-copy',
+        label: '复制目录路径',
+        icon: <IconCopy size={13} />,
+        onSelect: onCopyDataDir,
+      });
+    }
+    if (onOpenAppearanceSettings) {
+      items.push(
+        { kind: 'separator', id: 'sb-dir-sep' },
+        {
+          kind: 'item',
+          id: 'sb-dir-settings',
+          label: '打开设置面板',
+          icon: <IconSettings size={13} />,
+          shortcut: 'Ctrl+,',
+          onSelect: onOpenAppearanceSettings,
+        },
+      );
+    }
+    openContextMenu(e, items, { ariaLabel: '数据目录上下文菜单' });
+  };
   return (
     <footer className="ap-statusbar">
       <div className="ap-status-group">
@@ -46,8 +91,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         )}
       </div>
       <div className="ap-status-group ap-mono" style={{ fontSize: 11, color: 'var(--fg-secondary)' }}>
-        <span title={dataDir} style={{ color: 'var(--fg-muted)' }}>
-          私有目录隔离
+        <span
+          title={dataDir ? `平台私有目录：${dataDir}（右键打开或复制）` : '平台清册私有存储'}
+          style={{ color: 'var(--fg-muted)', cursor: 'context-menu' }}
+          onContextMenu={handleDataDirContextMenu}
+        >
+          平台清册隔离
         </span>
         {onOpenAppearanceSettings ? (
           <button

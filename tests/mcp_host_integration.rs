@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use app_platform::cli::CliOptions;
-use app_platform::model::AppKind;
+use app_platform::model::{AppKind, McpDataDirMode};
 use app_platform::process::snapshot::list_raw_processes;
 use app_platform::service::AppPlatformService;
 use serde_json::json;
@@ -62,7 +62,11 @@ fn real_projects_mgr_mcp_handshake_read_ui_call_tool_and_zero_residue() {
     assert!(app_rt.mcp_embedded_active);
     assert_eq!(app_rt.mcp_pid, Some(session.pid));
 
-    // 3. 转发只读业务 tools/call 往返
+    // 3. 转发只读业务 tools/call 往返，并核验默认 ShareNative 共享模式与独立窗数据一致、绝不建 mcp-data 目录
+    assert!(
+        !state_dir.path().join("mcp-data").exists(),
+        "默认 ShareNative 模式下不应创建隔离的 mcp-data 目录"
+    );
     let tool_res = svc
         .mcp_call_tool(&added.app.id, "pm_workspace_bootstrap", json!({}))
         .unwrap();
@@ -70,6 +74,30 @@ fn real_projects_mgr_mcp_handshake_read_ui_call_tool_and_zero_residue() {
         tool_res.get("structuredContent").is_some() || tool_res.get("content").is_some(),
         "pm_workspace_bootstrap 应返回标准 MCP 响应：{tool_res}"
     );
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let native_state = Path::new(&local_app_data)
+            .join("projects-mgr")
+            .join("state.json");
+        if let Ok(raw) = std::fs::read_to_string(&native_state)
+            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw)
+            && let Some(expected_len) = parsed
+                .get("projects")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+            && expected_len > 0
+        {
+            let got_len = tool_res
+                .pointer("/structuredContent/data/workspace/projects")
+                .or_else(|| tool_res.pointer("/structuredContent/workspace/projects"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.len());
+            assert_eq!(
+                got_len,
+                Some(expected_len),
+                "右侧直显默认 ShareNative 应与独立窗口读取同一份 projects-mgr state.json（期望 {expected_len} 项）"
+            );
+        }
+    }
 
     // 4. 平台退出回收后确认零子进程残留
     svc.cleanup_on_platform_exit();
@@ -188,4 +216,75 @@ rl.on('line', (line) => {{
     svc.cleanup_on_platform_exit();
     thread::sleep(Duration::from_millis(250));
     assert!(!pid_is_alive(sb.pid));
+}
+
+#[test]
+fn mcp_data_dir_mode_switches_between_share_native_and_isolated_sandbox() {
+    let state_dir = TempDir::new().unwrap();
+    let plugin_dir = TempDir::new().unwrap();
+
+    std::fs::write(
+        plugin_dir.path().join("server.mjs"),
+        r#"
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.id === undefined) return;
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'env-probe', version: '1.0' } } });
+  } else if (req.method === 'resources/list') {
+    send({ jsonrpc: '2.0', id: req.id, result: { resources: [{ uri: 'ui://env-probe/app.html', mimeType: 'text/html;profile=mcp-app' }] } });
+  } else if (req.method === 'resources/read') {
+    send({ jsonrpc: '2.0', id: req.id, result: { contents: [{ uri: 'ui://env-probe/app.html', text: '<html><body>PROBE</body></html>' }] } });
+  } else if (req.method === 'tools/call') {
+    send({ jsonrpc: '2.0', id: req.id, result: { structuredContent: { argv: process.argv.slice(2), pluginDataEnv: process.env.PLUGIN_DATA ?? null } } });
+  }
+});
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_dir.path().join("mcp_config.json"),
+        r#"{"mcpServers":{"env-probe":{"command":"node","args":["${PLUGIN_ROOT}/server.mjs","--data_dir=${PLUGIN_DATA}"]}}}"#,
+    )
+    .unwrap();
+
+    let svc = AppPlatformService::new(&CliOptions {
+        state_dir: Some(state_dir.path().to_path_buf()),
+        ..Default::default()
+    })
+    .unwrap();
+    let app = svc
+        .add_app_from_path(&plugin_dir.path().to_string_lossy(), None, None)
+        .unwrap()
+        .app;
+
+    // 1. 默认 ShareNative：传入空 --data_dir= 且不注入 PLUGIN_DATA，不建 mcp-data 目录
+    let s1 = svc.mcp_ensure_started(&app.id).unwrap();
+    let res1 = svc.mcp_call_tool(&app.id, "probe", json!({})).unwrap();
+    assert_eq!(res1.pointer("/structuredContent/argv/0").and_then(|v| v.as_str()), Some("--data_dir="));
+    assert!(res1.pointer("/structuredContent/pluginDataEnv").unwrap().is_null());
+    assert!(!state_dir.path().join("mcp-data").exists());
+
+    // 2. 切换为 IsolatedSandbox 后再次确保启动会自动重建会话并使用 mcp-data 隔离目录
+    let mut prefs = svc.get_preferences().unwrap();
+    prefs.mcp_data_dir_mode = McpDataDirMode::IsolatedSandbox;
+    svc.save_preferences(prefs).unwrap();
+
+    let s2 = svc.mcp_ensure_started(&app.id).unwrap();
+    assert_ne!(s1.pid, s2.pid);
+    let res2 = svc.mcp_call_tool(&app.id, "probe", json!({})).unwrap();
+    let arg_val = res2
+        .pointer("/structuredContent/argv/0")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    assert!(arg_val.contains("mcp-data"), "隔离模式应传入 mcp-data 路径，实际：{arg_val}");
+    assert!(state_dir.path().join("mcp-data").is_dir());
+
+    svc.cleanup_on_platform_exit();
+    thread::sleep(Duration::from_millis(250));
+    assert!(!pid_is_alive(s2.pid));
 }
