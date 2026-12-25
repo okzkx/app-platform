@@ -16,13 +16,13 @@ import {
   IconEmbed,
   IconFolder,
   IconManage,
-  IconPin,
-  IconPinFilled,
   IconPlay,
   IconPlus,
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconStar,
+  IconStarFilled,
   IconX,
 } from './Icons';
 
@@ -512,12 +512,12 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                     />
                     <button
                       type="button"
-                      className={`ap-icon-btn ap-sb-icon-btn ${app.pinned ? 'is-active' : ''}`}
+                      className={`ap-icon-btn ap-sb-icon-btn ${app.pinned ? 'ap-star-active' : ''}`}
                       onClick={() => void onTogglePin(app.id)}
-                      title={app.pinned ? '取消置顶' : '置顶到列表最前'}
-                      aria-label={app.pinned ? `取消置顶 ${app.name}` : `置顶 ${app.name}`}
+                      title={app.pinned ? '取消收藏置顶' : '收藏置顶到列表最前'}
+                      aria-label={app.pinned ? `取消收藏置顶 ${app.name}` : `收藏置顶 ${app.name}`}
                     >
-                      {app.pinned ? <IconPinFilled size={11} /> : <IconPin size={11} />}
+                      {app.pinned ? <IconStarFilled size={12} /> : <IconStar size={12} />}
                     </button>
                     <div className="ap-app-icon" style={{ width: 28, height: 28 }}>
                       {app.peMeta.iconDataUrl ? (

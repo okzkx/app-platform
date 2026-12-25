@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  SIDEBAR_SORT_OPTIONS,
+  formatRelativeUsed,
+  getAppRecentTimestamp,
+  getSidebarSortOption,
+  sortMonitoredApps,
+} from '../appSort';
+import {
   appKindLabel,
   formatMemoryMb,
   type AppEntry,
@@ -16,12 +23,12 @@ import {
   IconCheck,
   IconEmbed,
   IconManage,
-  IconPin,
-  IconPinFilled,
   IconPlay,
   IconPlus,
   IconSearch,
   IconSort,
+  IconStar,
+  IconStarFilled,
   IconStop,
   IconX,
 } from './Icons';
@@ -53,17 +60,11 @@ interface AppSidebarProps {
 
 const FILTER_OPTIONS: { id: SidebarFilter; label: string; tone?: string }[] = [
   { id: 'all', label: '全部' },
+  { id: 'pinned', label: '收藏', tone: 'has-pinned' },
   { id: 'running', label: '运行中', tone: 'has-running' },
   { id: 'embedded', label: '右侧内嵌', tone: 'has-embedded' },
   { id: 'source_exe', label: '源码', tone: 'has-source' },
   { id: 'desktop_exe', label: '普通软件' },
-];
-
-const SORT_OPTIONS: { id: SidebarSort; label: string }[] = [
-  { id: 'default', label: '默认排序' },
-  { id: 'running_first', label: '运行优先' },
-  { id: 'recent', label: '最近使用' },
-  { id: 'name_asc', label: '名称 A-Z' },
 ];
 
 function shortKindTag(kind: AppEntry['kind']): string {
@@ -124,10 +125,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   const isRunningApp = (appId: string) => {
     const rt = runtimeByApp[appId];
-    return Boolean(rt && (rt.instanceCount > 0 || rt.mcpEmbeddedActive));
+    return Boolean(
+      (rt && (rt.instanceCount > 0 || rt.mcpEmbeddedActive)) || embeddedAppIds?.has(appId),
+    );
   };
 
   const counts = useMemo(() => {
+    let pinned = 0;
     let running = 0;
     let embedded = 0;
     let source = 0;
@@ -139,6 +143,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       const rt = runtimeByApp[app.id];
       const hasInst = Boolean(rt && rt.instanceCount > 0);
       const hasEmbed = Boolean(rt?.mcpEmbeddedActive || embeddedAppIds?.has(app.id));
+      if (app.pinned) pinned += 1;
       if (hasInst || hasEmbed) running += 1;
       if (hasEmbed) activeEmbedded += 1;
       if (app.kind === 'tauri_mcp') embedded += 1;
@@ -149,6 +154,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
     return {
       all: apps.length,
+      pinned,
       running,
       embedded,
       source_exe: source,
@@ -161,10 +167,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = apps.filter((app) => {
-      const rt = runtimeByApp[app.id];
-      const running = Boolean(
-        (rt && (rt.instanceCount > 0 || rt.mcpEmbeddedActive)) || embeddedAppIds?.has(app.id),
-      );
+      const running = isRunningApp(app.id);
+      if (filter === 'pinned' && !app.pinned) return false;
       if (filter === 'running' && !running) return false;
       if (filter === 'embedded' && app.kind !== 'tauri_mcp') return false;
       if (filter === 'source_exe' && app.kind !== 'source_exe') return false;
@@ -182,25 +186,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       );
     });
 
-    const sorted = [...list];
-    sorted.sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sort === 'running_first') {
-        const ra = isRunningApp(a.id) ? 0 : 1;
-        const rb = isRunningApp(b.id) ? 0 : 1;
-        if (ra !== rb) return ra - rb;
-      }
-      if (sort === 'recent') {
-        return (b.lastOpenedAt ?? b.addedAt) - (a.lastOpenedAt ?? a.addedAt);
-      }
-      if (sort === 'name_asc') {
-        return a.name.localeCompare(b.name, 'zh-CN');
-      }
-      return a.addedAt - b.addedAt;
-    });
-    return sorted;
+    return sortMonitoredApps(list, sort, isRunningApp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apps, filter, sort, query, runtimeByApp, embeddedAppIds]);
+
+  const activeSortOpt = getSidebarSortOption(sort);
+  const pinnedInList = useMemo(() => filtered.filter((a) => a.pinned), [filtered]);
+  const unpinnedInList = useMemo(() => filtered.filter((a) => !a.pinned), [filtered]);
+  const showSectionSplit =
+    filter !== 'pinned' && pinnedInList.length > 0 && unpinnedInList.length > 0;
 
   const handleMouseDownResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -245,30 +239,35 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <div className="ap-sort-wrap" ref={sortWrapRef}>
               <button
                 type="button"
-                className={`ap-icon-btn ap-sb-icon-btn ${sortOpen || sort !== 'default' ? 'is-active' : ''}`}
+                className={`ap-sb-sort-pill ${sortOpen || sort !== 'default' ? 'is-active' : ''}`}
                 onClick={() => setSortOpen((v) => !v)}
-                title={`排序方式：${SORT_OPTIONS.find((s) => s.id === sort)?.label ?? '默认排序'}`}
-                aria-label="排序方式"
+                title={`当前排序：${activeSortOpt.label}（点击切换，收藏置顶始终排在最前）`}
+                aria-label={`排序方式：${activeSortOpt.label}`}
                 aria-expanded={sortOpen}
               >
-                <IconSort size={12} />
+                <IconSort size={11} />
+                <span>{activeSortOpt.shortLabel}</span>
               </button>
               {sortOpen && (
                 <div className="ap-sort-menu" role="menu" aria-label="应用排序">
-                  <div className="ap-sort-menu-label">排序方式</div>
-                  {SORT_OPTIONS.map((opt) => (
+                  <div className="ap-sort-menu-label">排序方式 · 收藏置顶优先</div>
+                  {SIDEBAR_SORT_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       role="menuitemradio"
                       aria-checked={sort === opt.id}
                       className={`ap-sort-item ${sort === opt.id ? 'is-active' : ''}`}
+                      title={opt.desc}
                       onClick={() => {
                         onChangeSort(opt.id);
                         setSortOpen(false);
                       }}
                     >
-                      <span>{opt.label}</span>
+                      <span className="ap-sort-item-text">
+                        <strong>{opt.label}</strong>
+                        <small>{opt.desc}</small>
+                      </span>
                       {sort === opt.id && <IconCheck size={11} />}
                     </button>
                   ))}
@@ -343,11 +342,17 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
         </div>
 
-        {/* 扁平透明贴纸应用列表（仅选中态轻浮聚焦） */}
+        {/* 扁平透明贴纸应用列表（收藏置顶自动置顶区隔，仅选中态轻浮聚焦） */}
         <div className="ap-sidebar-list">
           {filtered.length === 0 ? (
             <div className="ap-sb-empty">
-              <div>{apps.length === 0 ? '还没有聚合任何本地应用' : '没有符合筛选条件的应用'}</div>
+              <div>
+                {apps.length === 0
+                  ? '还没有聚合任何本地应用'
+                  : filter === 'pinned'
+                    ? '还没有收藏置顶的应用，点星标或右键即可收藏'
+                    : '没有符合筛选条件的应用'}
+              </div>
               {apps.length === 0 && (
                 <button type="button" className="ap-btn" onClick={onOpenAddModal}>
                   <IconPlus size={12} />
@@ -356,163 +361,194 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               )}
             </div>
           ) : (
-            filtered.map((app) => {
+            filtered.map((app, idx) => {
               const isSelected = app.id === selectedAppId;
               const rt = runtimeByApp[app.id];
               const isRunning = Boolean(rt && rt.instanceCount > 0);
               const isEmbedded = Boolean(rt?.mcpEmbeddedActive || embeddedAppIds?.has(app.id));
               const health = isRunning ? 'running' : isEmbedded ? 'embedded' : 'idle';
               const initial = (app.name.trim()[0] || 'A').toUpperCase();
+              const recentTs = getAppRecentTimestamp(app);
+              const showPinnedHead = showSectionSplit && idx === 0;
+              const showOtherHead = showSectionSplit && idx === pinnedInList.length;
 
               return (
-                <div
-                  key={app.id}
-                  role="button"
-                  tabIndex={0}
-                  data-health={health}
-                  className={`ap-app-card ${isRunning ? 'st-running' : isEmbedded ? 'st-embedded' : ''} ${
-                    isSelected ? 'is-selected' : ''
-                  }`}
-                  onClick={() => onSelectApp(app.id)}
-                  onContextMenu={(e) => {
-                    if (!contextMenuCallbacks) return;
-                    openContextMenu(
-                      e,
-                      buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
-                      { ariaLabel: `${app.name} 上下文菜单` },
-                    );
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectApp(app.id);
-                    }
-                  }}
-                >
-                  <div className="ap-app-card-top">
-                    <span className={`ap-pc-dot is-${health}`} aria-hidden="true" />
-                    <div className="ap-app-icon is-compact">
-                      {app.peMeta.iconDataUrl ? (
-                        <img src={app.peMeta.iconDataUrl} alt="" />
-                      ) : (
-                        <span>{initial}</span>
-                      )}
+                <React.Fragment key={app.id}>
+                  {showPinnedHead && (
+                    <div className="ap-sb-sec-label is-pinned" role="presentation">
+                      <IconStarFilled size={9} />
+                      <span>收藏置顶</span>
+                      <span className="ap-mono">{pinnedInList.length}</span>
                     </div>
-                    {app.pinned && (
-                      <span className="ap-pc-pin-mark" title="已置顶">
-                        <IconPinFilled size={10} />
-                      </span>
-                    )}
-                    <span className="ap-app-title" title={app.name}>
-                      {app.name}
-                    </span>
-                    <span className="ap-pc-right-kind" title={appKindLabel(app.kind)}>
-                      {shortKindTag(app.kind)}
-                    </span>
-
-                    <div className="ap-card-actions" onClick={(e) => e.stopPropagation()}>
-                      {app.kind === 'tauri_mcp' && onQuickEmbed && (
-                        <button
-                          type="button"
-                          className="ap-pc-act-btn"
-                          onClick={() => onQuickEmbed(app.id)}
-                          title={isEmbedded ? '切入右侧直显画布' : '右侧直显打开'}
-                          aria-label={`右侧直显 ${app.name}`}
-                        >
-                          <IconEmbed size={11} />
-                        </button>
-                      )}
-                      {!isRunning && app.kind !== 'tauri_mcp' && onQuickLaunch && (
-                        <button
-                          type="button"
-                          className="ap-pc-act-btn"
-                          onClick={() => onQuickLaunch(app.id)}
-                          title="快捷启动"
-                          aria-label={`启动 ${app.name}`}
-                        >
-                          <IconPlay size={10} />
-                        </button>
-                      )}
-                      {isRunning && onQuickFocus && (
-                        <button
-                          type="button"
-                          className="ap-pc-act-btn"
-                          onClick={() => onQuickFocus(app.id)}
-                          title="唤出置顶窗口"
-                          aria-label={`唤出 ${app.name}`}
-                        >
-                          ↗
-                        </button>
-                      )}
-                      {isRunning && onQuickClose && (
-                        <button
-                          type="button"
-                          className="ap-pc-act-btn"
-                          onClick={() => onQuickClose(app.id)}
-                          title="温和关闭"
-                          aria-label={`关闭 ${app.name}`}
-                        >
-                          <IconStop size={10} />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className={`ap-pc-act-btn ${app.pinned ? 'is-pinned' : ''}`}
-                        onClick={() => onTogglePin(app.id)}
-                        title={app.pinned ? '取消置顶' : '置顶此应用'}
-                        aria-label={app.pinned ? '取消置顶' : '置顶'}
-                      >
-                        {app.pinned ? <IconPinFilled size={10} /> : <IconPin size={10} />}
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-pc-act-btn is-danger"
-                        onClick={() => onRemoveApp(app.id, app.name)}
-                        title="从平台移除（不删除磁盘文件）"
-                        aria-label={`移除 ${app.name}`}
-                      >
-                        <IconX size={10} />
-                      </button>
+                  )}
+                  {showOtherHead && (
+                    <div className="ap-sb-sec-label" role="presentation">
+                      <span>其他应用</span>
+                      <span className="ap-mono">{unpinnedInList.length}</span>
                     </div>
-                  </div>
-
-                  <div className="ap-app-sub-row">
-                    <span className="ap-app-sub ap-mono" title={app.entryPath}>
-                      {app.rootPath}
-                    </span>
-                  </div>
-
+                  )}
                   <div
-                    className={`ap-app-status-strip ${
-                      isRunning ? 'is-running' : isEmbedded ? 'is-embedded' : ''
-                    }`}
+                    role="button"
+                    tabIndex={0}
+                    data-health={health}
+                    className={`ap-app-card ${isRunning ? 'st-running' : isEmbedded ? 'st-embedded' : ''} ${
+                      app.pinned ? 'is-pinned' : ''
+                    } ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => onSelectApp(app.id)}
+                    onContextMenu={(e) => {
+                      if (!contextMenuCallbacks) return;
+                      openContextMenu(
+                        e,
+                        buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                        { ariaLabel: `${app.name} 上下文菜单` },
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectApp(app.id);
+                      }
+                    }}
                   >
-                    <span className="ap-app-strip-group" title={appKindLabel(app.kind)}>
-                      {app.group || appKindLabel(app.kind)}
-                    </span>
-                    <div className="ap-app-strip-badges">
-                      {isRunning && rt ? (
-                        <span className="ap-pc-state-pill is-ok ap-mono">
-                          <span className="ap-pc-pill-dot" />
-                          {rt.instanceCount > 1 ? `×${rt.instanceCount}` : '运行中'} ·{' '}
-                          {formatMemoryMb(rt.totalMemoryBytes)}
-                        </span>
-                      ) : isEmbedded ? (
-                        <span className="ap-pc-state-pill is-embedded">
-                          <span className="ap-pc-pill-dot" />
-                          右侧直显
-                        </span>
-                      ) : (
-                        <span className="ap-pc-state-pill is-idle">
-                          {app.kind === 'tauri_mcp' ? '可内嵌' : '待启动'}
-                        </span>
+                    <div className="ap-app-card-top">
+                      <span className={`ap-pc-dot is-${health}`} aria-hidden="true" />
+                      <div className="ap-app-icon is-compact">
+                        {app.peMeta.iconDataUrl ? (
+                          <img src={app.peMeta.iconDataUrl} alt="" />
+                        ) : (
+                          <span>{initial}</span>
+                        )}
+                      </div>
+                      {app.pinned && (
+                        <button
+                          type="button"
+                          className="ap-pc-pin-mark"
+                          title="已收藏置顶（点击取消收藏）"
+                          aria-label={`取消收藏置顶 ${app.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTogglePin(app.id);
+                          }}
+                        >
+                          <IconStarFilled size={11} />
+                        </button>
                       )}
-                      {isRunning && rt && rt.hasExternalInstance && !rt.hasPlatformInstance && (
-                        <span className="ap-pc-state-pill is-idle">外部</span>
-                      )}
+                      <span className="ap-app-title" title={app.name}>
+                        {app.name}
+                      </span>
+                      <span className="ap-pc-right-kind" title={appKindLabel(app.kind)}>
+                        {shortKindTag(app.kind)}
+                      </span>
+
+                      <div className="ap-card-actions" onClick={(e) => e.stopPropagation()}>
+                        {app.kind === 'tauri_mcp' && onQuickEmbed && (
+                          <button
+                            type="button"
+                            className="ap-pc-act-btn"
+                            onClick={() => onQuickEmbed(app.id)}
+                            title={isEmbedded ? '切入右侧直显画布' : '右侧直显打开'}
+                            aria-label={`右侧直显 ${app.name}`}
+                          >
+                            <IconEmbed size={11} />
+                          </button>
+                        )}
+                        {!isRunning && app.kind !== 'tauri_mcp' && onQuickLaunch && (
+                          <button
+                            type="button"
+                            className="ap-pc-act-btn"
+                            onClick={() => onQuickLaunch(app.id)}
+                            title="快捷启动"
+                            aria-label={`启动 ${app.name}`}
+                          >
+                            <IconPlay size={10} />
+                          </button>
+                        )}
+                        {isRunning && onQuickFocus && (
+                          <button
+                            type="button"
+                            className="ap-pc-act-btn"
+                            onClick={() => onQuickFocus(app.id)}
+                            title="唤出置顶窗口"
+                            aria-label={`唤出 ${app.name}`}
+                          >
+                            ↗
+                          </button>
+                        )}
+                        {isRunning && onQuickClose && (
+                          <button
+                            type="button"
+                            className="ap-pc-act-btn"
+                            onClick={() => onQuickClose(app.id)}
+                            title="温和关闭"
+                            aria-label={`关闭 ${app.name}`}
+                          >
+                            <IconStop size={10} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`ap-pc-act-btn ${app.pinned ? 'is-pinned' : ''}`}
+                          onClick={() => onTogglePin(app.id)}
+                          title={app.pinned ? '取消收藏置顶' : '收藏置顶'}
+                          aria-label={app.pinned ? `取消收藏 ${app.name}` : `收藏置顶 ${app.name}`}
+                        >
+                          {app.pinned ? <IconStarFilled size={11} /> : <IconStar size={11} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="ap-pc-act-btn is-danger"
+                          onClick={() => onRemoveApp(app.id, app.name)}
+                          title="从平台移除（不删除磁盘文件）"
+                          aria-label={`移除 ${app.name}`}
+                        >
+                          <IconX size={10} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="ap-app-sub-row">
+                      <span className="ap-app-sub ap-mono" title={app.entryPath}>
+                        {app.rootPath}
+                      </span>
+                    </div>
+
+                    <div
+                      className={`ap-app-status-strip ${
+                        isRunning ? 'is-running' : isEmbedded ? 'is-embedded' : ''
+                      }`}
+                    >
+                      <span className="ap-app-strip-group" title={appKindLabel(app.kind)}>
+                        {app.group || appKindLabel(app.kind)}
+                        {sort === 'recent' && (
+                          <span className="ap-app-strip-recent ap-mono">
+                            · {formatRelativeUsed(recentTs)}
+                          </span>
+                        )}
+                      </span>
+                      <div className="ap-app-strip-badges">
+                        {isRunning && rt ? (
+                          <span className="ap-pc-state-pill is-ok ap-mono">
+                            <span className="ap-pc-pill-dot" />
+                            {rt.instanceCount > 1 ? `×${rt.instanceCount}` : '运行中'} ·{' '}
+                            {formatMemoryMb(rt.totalMemoryBytes)}
+                          </span>
+                        ) : isEmbedded ? (
+                          <span className="ap-pc-state-pill is-embedded">
+                            <span className="ap-pc-pill-dot" />
+                            右侧直显
+                          </span>
+                        ) : (
+                          <span className="ap-pc-state-pill is-idle">
+                            {app.kind === 'tauri_mcp' ? '可内嵌' : '待启动'}
+                          </span>
+                        )}
+                        {isRunning && rt && rt.hasExternalInstance && !rt.hasPlatformInstance && (
+                          <span className="ap-pc-state-pill is-idle">外部</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
+                </React.Fragment>
               );
             })
           )}

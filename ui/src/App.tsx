@@ -424,20 +424,39 @@ export const App: React.FC<AppProps> = ({
     updatePrefs({ selectedAppId: null, activeView: 'manage' });
   }, [updatePrefs]);
 
+  const recordAppUsageLocal = useCallback((appId: string, alsoLaunched = false) => {
+    const now = Math.floor(Date.now() / 1000);
+    setRegistry((prev) => ({
+      ...prev,
+      apps: prev.apps.map((a) =>
+        a.id === appId
+          ? {
+              ...a,
+              lastOpenedAt: now,
+              ...(alsoLaunched ? { lastLaunchedAt: now } : {}),
+            }
+          : a,
+      ),
+    }));
+  }, []);
+
   const handleSelectAppIntro = useCallback(
     (appId: string) => {
       setActiveEmbeddedAppId(null);
       updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+      recordAppUsageLocal(appId, false);
+      void transport.touchAppOpened(appId).catch(() => {});
     },
-    [updatePrefs],
+    [updatePrefs, recordAppUsageLocal, transport],
   );
 
   const handleOpenEmbedded = useCallback(
     (appId: string) => {
       updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
       setActiveEmbeddedAppId(appId);
+      recordAppUsageLocal(appId, false);
     },
-    [updatePrefs],
+    [updatePrefs, recordAppUsageLocal],
   );
 
   const handleBackToIntro = useCallback(() => {
@@ -525,8 +544,15 @@ export const App: React.FC<AppProps> = ({
     try {
       const next = await transport.togglePin(appId);
       setRegistry(next);
+      const target = next.apps.find((a) => a.id === appId);
+      if (target) {
+        showToast(
+          target.pinned ? `已收藏置顶「${target.name}」` : `已取消「${target.name}」收藏置顶`,
+          'ok',
+        );
+      }
     } catch (e) {
-      showToast(`切换置顶失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+      showToast(`切换收藏置顶失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     }
   };
 
@@ -543,6 +569,7 @@ export const App: React.FC<AppProps> = ({
   const handleFocusApp = async (appId: string) => {
     try {
       const res = await transport.focusAppWindow(appId);
+      recordAppUsageLocal(appId, false);
       showToast(res.message, res.ok ? 'ok' : 'info');
       void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
     } catch (e) {
@@ -677,6 +704,7 @@ export const App: React.FC<AppProps> = ({
       void transport
         .launchApp(id, null)
         .then((inst) => {
+          recordAppUsageLocal(id, true);
           showToast(`已启动 (PID ${inst.pid})`, 'ok');
           refreshRuntimeSafe();
         })
@@ -684,7 +712,7 @@ export const App: React.FC<AppProps> = ({
           showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
         );
     },
-    [transport, showToast, refreshRuntimeSafe],
+    [transport, recordAppUsageLocal, showToast, refreshRuntimeSafe],
   );
 
   const appContextCallbacks: AppContextMenuCallbacks = useMemo(
@@ -924,17 +952,7 @@ export const App: React.FC<AppProps> = ({
             onSelectManage={handleOpenAppManager}
             onSelectApp={handleSelectAppIntro}
             onQuickEmbed={handleOpenEmbedded}
-            onQuickLaunch={(id) => {
-              void transport
-                .launchApp(id, null)
-                .then((inst) => {
-                  showToast(`已启动 (PID ${inst.pid})`, 'ok');
-                  void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
-                })
-                .catch((e) =>
-                  showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
-                );
-            }}
+            onQuickLaunch={handleLaunchAppSimple}
             onQuickFocus={(id) => void handleFocusApp(id)}
             onQuickClose={(id) => void handleGracefulCloseApp(id)}
             onTogglePin={(id) => void handleTogglePin(id)}
@@ -978,20 +996,7 @@ export const App: React.FC<AppProps> = ({
                     onOpenAddModal={() => setAddModalOpen(true)}
                     onSelectIntro={handleSelectAppIntro}
                     onOpenEmbedded={handleOpenEmbedded}
-                    onLaunchApp={(id) => {
-                      void transport
-                        .launchApp(id, null)
-                        .then((inst) => {
-                          showToast(`已启动 (PID ${inst.pid})`, 'ok');
-                          refreshRuntimeSafe();
-                        })
-                        .catch((e) =>
-                          showToast(
-                            `启动失败：${e instanceof Error ? e.message : String(e)}`,
-                            'error',
-                          ),
-                        );
-                    }}
+                    onLaunchApp={handleLaunchAppSimple}
                     onFocusApp={(id) => void handleFocusApp(id)}
                     onEditApp={(app) => setEditingApp(app)}
                     onOpenFolder={(path) => {
@@ -1148,17 +1153,7 @@ export const App: React.FC<AppProps> = ({
               embeddedAppIds={embeddedAppIdSet}
               onSelectApp={handleSelectAppIntro}
               onOpenEmbedded={handleOpenEmbedded}
-              onLaunchApp={(id) => {
-                void transport
-                  .launchApp(id, null)
-                  .then((inst) => {
-                    showToast(`已启动 (PID ${inst.pid})`, 'ok');
-                    refreshRuntimeSafe();
-                  })
-                  .catch((e) =>
-                    showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
-                  );
-              }}
+              onLaunchApp={handleLaunchAppSimple}
               onFocusApp={(id) => void handleFocusApp(id)}
               onGracefulCloseApp={(id) => void handleGracefulCloseApp(id)}
               onTogglePin={(id) => void handleTogglePin(id)}
@@ -1275,15 +1270,7 @@ export const App: React.FC<AppProps> = ({
               if (isRunning) {
                 void handleFocusApp(app.id);
               } else {
-                void transport
-                  .launchApp(app.id, null)
-                  .then((inst) => {
-                    showToast(`已启动「${app.name}」(PID ${inst.pid})`, 'ok');
-                    refreshRuntimeSafe();
-                  })
-                  .catch((e) =>
-                    showToast(`启动失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
-                  );
+                handleLaunchAppSimple(app.id);
               }
               return;
             }

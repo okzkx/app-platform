@@ -12,7 +12,7 @@ import {
   buildAppContextMenuItems,
   type AppContextMenuCallbacks,
 } from './appContextMenu';
-import { IconPin, IconPinFilled, IconPlay, IconPlus, IconStop } from './Icons';
+import { IconPlay, IconPlus, IconStar, IconStarFilled, IconStop } from './Icons';
 
 interface OverviewViewProps {
   apps: AppEntry[];
@@ -316,12 +316,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           </div>
                           <button
                             type="button"
-                            className="ap-icon-btn"
+                            className={`ap-icon-btn ${app.pinned ? 'ap-star-active' : ''}`}
                             onClick={() => onTogglePin(app.id)}
-                            title={app.pinned ? '取消置顶' : '置顶此应用'}
-                            aria-label={app.pinned ? `取消置顶 ${app.name}` : `置顶 ${app.name}`}
+                            title={app.pinned ? '取消收藏置顶' : '收藏置顶'}
+                            aria-label={app.pinned ? `取消收藏置顶 ${app.name}` : `收藏置顶 ${app.name}`}
                           >
-                            {app.pinned ? <IconPinFilled size={12} /> : <IconPin size={12} />}
+                            {app.pinned ? <IconStarFilled size={13} /> : <IconStar size={13} />}
                           </button>
                         </div>
 
