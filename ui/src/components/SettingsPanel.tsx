@@ -76,7 +76,7 @@ const THEME_CARDS: {
     text: '#ebedf2',
   },
   {
-    id: 'warm_beige',
+    id: 'clean_white',
     label: '米黄羊皮纸',
     desc: '高对比温润羊皮纸感',
     topbar: '#f2ead6',

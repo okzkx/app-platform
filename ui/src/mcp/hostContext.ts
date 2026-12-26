@@ -69,7 +69,7 @@ export function buildMcpHostContext(
     };
   }
 
-  if (themeId === 'warm_beige') {
+  if (themeId === 'clean_white') {
     return {
       theme: 'light',
       displayMode: 'inline',
