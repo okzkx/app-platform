@@ -524,9 +524,11 @@ if (-not [string]::IsNullOrWhiteSpace($SingleView)) {
   Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
   Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench' -WithSettings $false
   Invoke-SinglePerspective -Tag 'dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
+  Invoke-SinglePerspective -Tag 'clean-white-100' -Theme 'clean_white' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
   if ($OpenSettings) {
     Invoke-SinglePerspective -Tag 'settings-warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
     Invoke-SinglePerspective -Tag 'settings-dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
+    Invoke-SinglePerspective -Tag 'settings-clean-white-100' -Theme 'clean_white' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
     Invoke-SinglePerspective -Tag 'settings-warm-130' -Theme 'light' -Zoom 1.3 -Maximized $false -ActiveView 'workbench' -WithSettings $true
   }
 }

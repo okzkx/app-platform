@@ -12,7 +12,9 @@ pub enum ThemeId {
     #[default]
     Light,
     Dark,
-    WarmBeige,
+    /// 浅白模式（兼容读取历史配置中的 `warm_beige`）
+    #[serde(alias = "warm_beige")]
+    CleanWhite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -241,5 +243,18 @@ mod tests {
             serde_json::to_string(&McpDataDirMode::IsolatedSandbox).unwrap(),
             r#""isolated_sandbox""#
         );
+    }
+
+    #[test]
+    fn serializes_clean_white_and_compat_deserializes_legacy_warm_beige() {
+        assert_eq!(
+            serde_json::to_string(&ThemeId::CleanWhite).unwrap(),
+            r#""clean_white""#
+        );
+        let from_new: AppPreferences = serde_json::from_str(r#"{"theme":"clean_white"}"#).unwrap();
+        assert_eq!(from_new.theme, ThemeId::CleanWhite);
+        let from_legacy: AppPreferences =
+            serde_json::from_str(r#"{"theme":"warm_beige"}"#).unwrap();
+        assert_eq!(from_legacy.theme, ThemeId::CleanWhite);
     }
 }

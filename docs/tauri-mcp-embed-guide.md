@@ -6,7 +6,7 @@
 
 - **一改两用**：同一套 `mcp_config.json` + 单文件 UI + `McpAppTransport` 同时通吃 `app-platform` 和 Antigravity Global 插件，不必维护两套适配代码。
 - **零窗口冲突**：不依赖脆弱的 Windows `SetParent` 跨进程 HWND 硬塞，不出现双标题栏套娃、弹窗穿帮、中文输入法抢焦点或每个应用多吃 200 MB WebView2 进程。
-- **自动视觉融为一体**：宿主通过标准 `ui/initialize` 与 `ui/notifications/host-context-changed` 下发主题色板与字体变量，内嵌界面自动随平台切换暖纸 / 深色 / 羊皮纸。
+- **自动视觉融为一体**：宿主通过标准 `ui/initialize` 与 `ui/notifications/host-context-changed` 下发主题色板与字体变量，内嵌界面自动随平台切换暖纸 / 深色 / 浅白。
 
 ---
 
