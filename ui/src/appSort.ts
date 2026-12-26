@@ -12,7 +12,7 @@ export const SIDEBAR_SORT_OPTIONS: SidebarSortOption[] = [
     id: 'recent',
     label: '最近使用',
     shortLabel: '最近使用',
-    desc: '按最近打开、启动或右侧直显倒序',
+    desc: '仅按真实启动、唤出或右侧直显倒序（查看介绍不计入）',
   },
   {
     id: 'running_first',
@@ -51,7 +51,7 @@ export function getSidebarSortOption(sort: SidebarSort): SidebarSortOption {
   );
 }
 
-/** 提取应用最近一次真实使用时间戳（秒）：综合最近打开/直显与最近启动 */
+/** 提取应用最近一次真实使用时间戳（秒）：仅综合真实启动、唤出与右侧直显，不含纯查看介绍 */
 export function getAppRecentTimestamp(app: AppEntry): number {
   const opened =
     typeof app.lastOpenedAt === 'number' && Number.isFinite(app.lastOpenedAt)

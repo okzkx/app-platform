@@ -1,6 +1,6 @@
 //! 纯 Rust 统一应用平台门面服务（供 Tauri 薄壳与集成测试共用，零桌面外壳耦合）。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -11,9 +11,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::CliOptions;
-use crate::detector::source_exe::{
-    SourceTargetInfo, check_source_freshness, discover_source_targets,
+use crate::detector::freshness::{
+    check_app_freshness_full, infer_recommended_build_config, should_upgrade_legacy_build_config,
 };
+use crate::detector::source_exe::{SourceTargetInfo, discover_source_targets};
 use crate::detector::{candidate_to_entry, detect_path, scan_parent_directory};
 use crate::launcher::{
     AppLauncher, BuildJobSnapshot, BuildRunner, LaunchedInstance, LogEventCallback, LogSnapshot,
@@ -31,7 +32,7 @@ use crate::process::{
 };
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
-    path_compare_key, read_app_readme, read_app_readme_asset,
+    path_compare_key, read_app_readme, read_app_readme_asset, resolve_readme_or_exe_name,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +73,15 @@ pub struct BatchAddResult {
     pub updated: Vec<AppEntry>,
     pub errors: Vec<String>,
     pub registry: AppRegistryData,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildRefreshResult {
+    pub app: AppEntry,
+    pub registry: AppRegistryData,
+    pub freshness: FreshnessInfo,
+    pub targets: Vec<SourceTargetInfo>,
 }
 
 #[derive(Clone)]
@@ -511,7 +521,7 @@ impl AppPlatformService {
     pub fn bootstrap(&self) -> Result<BootstrapPayload> {
         let mut registry = self.store.load_registry()?;
         let preferences = self.store.load_preferences()?;
-        // 启动时为缺少图标缓存的条目懒补提一次（不阻塞修改磁盘原目录）
+        // 启动时为缺少图标缓存的条目懒补提，并对旧版自动探测遗留的失效/次优默认构建指令做无痛自愈（绝不覆盖用户自定义命令）
         let mut dirty = false;
         for app in &mut registry.apps {
             if app.pe_meta.icon_data_url.is_none() {
@@ -524,6 +534,51 @@ impl AppPlatformService {
                 if meta.icon_data_url.is_some() || meta.file_version.is_some() {
                     app.pe_meta = meta;
                     dirty = true;
+                }
+            }
+
+            let root_path = Path::new(&app.root_path);
+            if root_path.is_dir() {
+                // 若用户尚未手动自定义别名（name == original_name），同步采用「README 标题 -> 主 .exe 名」命名规则
+                let fallback_plugin = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+                let primary_exe_str = effective_icon_source(app);
+                let primary_exe_opt = if primary_exe_str.trim().is_empty() {
+                    None
+                } else {
+                    Some(Path::new(&primary_exe_str))
+                };
+                if let Some(preferred_name) =
+                    resolve_readme_or_exe_name(root_path, fallback_plugin, primary_exe_opt)
+                {
+                    let user_kept_default =
+                        app.name == app.original_name || app.original_name.trim().is_empty();
+                    if user_kept_default && app.name != preferred_name {
+                        app.name = preferred_name.clone();
+                        app.original_name = preferred_name;
+                        dirty = true;
+                    } else if app.original_name != preferred_name {
+                        app.original_name = preferred_name;
+                        dirty = true;
+                    }
+                }
+
+                let need_infer = match app.build_config.as_ref() {
+                    None => true,
+                    Some(cfg) => should_upgrade_legacy_build_config(root_path, app.kind, cfg),
+                };
+                if need_infer {
+                    let active_exe = app.effective_profile().exe_path;
+                    let exe_opt = if active_exe.trim().is_empty() {
+                        None
+                    } else {
+                        Some(Path::new(&active_exe))
+                    };
+                    if let Some(rec) = infer_recommended_build_config(root_path, app.kind, exe_opt)
+                        && app.build_config.as_ref() != Some(&rec)
+                    {
+                        app.build_config = Some(rec);
+                        dirty = true;
+                    }
                 }
             }
         }
@@ -669,7 +724,7 @@ impl AppPlatformService {
         self.store.load_registry()
     }
 
-    /// 刷新应用的最近使用时间并返回最新清册，驱动侧栏「最近使用」排序实时同步。
+    /// 刷新应用的真实最近使用时间并返回最新清册（仅由启动、唤出或右侧直显调用，不含纯查看介绍）。
     pub fn touch_app_opened(&self, app_id: &str) -> Result<AppRegistryData> {
         self.store.touch_app_opened(app_id)
     }
@@ -722,9 +777,13 @@ impl AppPlatformService {
         };
         let cand = self.detect_single_path(&probe_path)?;
         let mut refreshed = candidate_to_entry(&cand, Some(&old.group));
-        // 保留用户个性化字段（ID、别名、分组、标签、备注、置顶、已有自定义启动方案）
+        // 保留用户个性化字段（ID、分组、标签、备注、置顶、已有自定义启动方案）；
+        // 仅当用户手动改过别名（name != original_name）时保留旧别名，否则同步最新的 README 标题 / EXE 名
+        let user_renamed = !old.original_name.trim().is_empty() && old.name != old.original_name;
         refreshed.id = old.id;
-        refreshed.name = old.name;
+        if user_renamed {
+            refreshed.name = old.name;
+        }
         refreshed.group = old.group;
         refreshed.tags = old.tags;
         refreshed.note = old.note;
@@ -735,6 +794,15 @@ impl AppPlatformService {
         if !old.profiles.is_empty() {
             refreshed.profiles = old.profiles;
             refreshed.active_profile_id = old.active_profile_id;
+        }
+        if let Some(old_build) = old.build_config
+            && !should_upgrade_legacy_build_config(
+                Path::new(&refreshed.root_path),
+                refreshed.kind,
+                &old_build,
+            )
+        {
+            refreshed.build_config = Some(old_build);
         }
 
         let outcome = self.store.upsert_app(refreshed)?;
@@ -980,11 +1048,132 @@ impl AppPlatformService {
             .into_iter()
             .find(|a| a.id == app_id)
             .with_context(|| format!("未找到应用：{app_id}"))?;
-        let exe = app.effective_profile().exe_path;
-        Ok(check_source_freshness(
-            Path::new(&app.root_path),
-            Path::new(&exe),
-        ))
+        Ok(check_app_freshness_full(&app))
+    }
+
+    /// 批量检测清册中全部应用的源码版本新鲜度与 Release 状态（普通软件秒级跳过）。
+    pub fn check_all_freshness(&self) -> Result<BTreeMap<String, FreshnessInfo>> {
+        let reg = self.store.load_registry()?;
+        let mut map = BTreeMap::new();
+        for app in &reg.apps {
+            map.insert(app.id.clone(), check_app_freshness_full(app));
+        }
+        Ok(map)
+    }
+
+    /// 构建完成后自动重扫产物、补齐新编出的 Release 独立窗/默认方案、刷新 PE 元数据与新鲜度。
+    pub fn refresh_app_after_build(&self, app_id: &str) -> Result<BuildRefreshResult> {
+        let mut reg = self.store.load_registry()?;
+        let old = reg
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .cloned()
+            .with_context(|| format!("未找到应用：{app_id}"))?;
+
+        let root_dir = Path::new(&old.root_path);
+        let targets = discover_source_targets(root_dir);
+        let mut updated = old.clone();
+
+        if root_dir.is_dir() {
+            updated.candidate_exes = targets.iter().map(|t| t.exe_path.clone()).collect();
+
+            // 为双宿 TauriMcp 自动刷新独立桌面窗 .exe
+            if let Some(ref mut mcp) = updated.mcp {
+                let standalone = targets
+                    .iter()
+                    .find(|t| {
+                        let lower = t.name.to_ascii_lowercase();
+                        t.profile_kind == "release"
+                            && !lower.ends_with("-mcp")
+                            && !lower.ends_with("_mcp")
+                    })
+                    .or_else(|| {
+                        targets.iter().find(|t| {
+                            let lower = t.name.to_ascii_lowercase();
+                            !lower.ends_with("-mcp") && !lower.ends_with("_mcp")
+                        })
+                    })
+                    .map(|t| t.exe_path.clone());
+                if standalone.is_some() {
+                    mcp.standalone_exe = standalone;
+                }
+            } else {
+                // 为 SourceExe / TauriSource 自动补齐或修复尚未指向有效 Release .exe 的入口与默认方案
+                let primary_release = targets
+                    .iter()
+                    .find(|t| t.profile_kind == "release")
+                    .or_else(|| targets.first());
+                if let Some(primary) = primary_release {
+                    let cur_entry = Path::new(&updated.entry_path);
+                    let entry_missing_or_dir = !cur_entry.is_file()
+                        || !cur_entry
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+                    if entry_missing_or_dir {
+                        updated.entry_path = primary.exe_path.clone();
+                    }
+                    if updated.profiles.is_empty() {
+                        updated.profiles.push(LaunchProfile {
+                            id: "default".to_string(),
+                            name: "Release 默认".to_string(),
+                            exe_path: primary.exe_path.clone(),
+                            args: Vec::new(),
+                            working_dir: Some(updated.root_path.clone()),
+                            env: Default::default(),
+                            hide_console: false,
+                        });
+                        updated.active_profile_id = Some("default".to_string());
+                    } else if let Some(active) = updated.profiles.iter_mut().find(|p| {
+                        updated.active_profile_id.as_deref() == Some(p.id.as_str())
+                    }) && !Path::new(&active.exe_path).is_file()
+                    {
+                        active.exe_path = primary.exe_path.clone();
+                    }
+                }
+            }
+
+            let icon_target = effective_icon_source(&updated);
+            let meta = extract_or_load_pe_metadata(
+                Path::new(&icon_target),
+                root_dir,
+                self.store.icons_dir(),
+            );
+            if meta.icon_data_url.is_some() || meta.file_version.is_some() {
+                updated.pe_meta = meta;
+            }
+
+            // 构建后如尚未自定义别名，也顺带同步 README 标题或新编出的 .exe 文件名
+            let fallback_plugin = updated.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+            let exe_opt = if icon_target.trim().is_empty() {
+                None
+            } else {
+                Some(Path::new(&icon_target))
+            };
+            if let Some(preferred_name) =
+                resolve_readme_or_exe_name(root_dir, fallback_plugin, exe_opt)
+            {
+                let user_kept_default = updated.name == updated.original_name
+                    || updated.original_name.trim().is_empty();
+                if user_kept_default {
+                    updated.name = preferred_name.clone();
+                }
+                updated.original_name = preferred_name;
+            }
+        }
+
+        if let Some(slot) = reg.apps.iter_mut().find(|a| a.id == app_id) {
+            *slot = updated.clone();
+        }
+        self.store.save_registry(&reg)?;
+        let freshness = check_app_freshness_full(&updated);
+        Ok(BuildRefreshResult {
+            app: updated,
+            registry: reg,
+            freshness,
+            targets,
+        })
     }
 
     pub fn start_build(
@@ -1384,5 +1573,162 @@ mod tests {
             svc.get_preferences().unwrap().mcp_data_dir_mode,
             McpDataDirMode::ShareNative
         );
+    }
+
+    #[test]
+    fn heals_legacy_build_config_checks_all_freshness_and_refreshes_after_build() {
+        use crate::model::BuildFreshnessStatus;
+
+        let state_tmp = TempDir::new().unwrap();
+        let ws_tmp = TempDir::new().unwrap();
+
+        // 构造一个尚未编译 Release 的双宿 Tauri+MCP 工程（带 scripts/build-release.ps1）
+        let tauri_dir = ws_tmp.path().join("demo_dual");
+        std::fs::create_dir_all(tauri_dir.join("src-tauri/src")).unwrap();
+        std::fs::create_dir_all(tauri_dir.join("ui/src")).unwrap();
+        std::fs::create_dir_all(tauri_dir.join("scripts")).unwrap();
+        std::fs::write(
+            tauri_dir.join("Cargo.toml"),
+            "[workspace]\nmembers=[\".\",\"src-tauri\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            tauri_dir.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"DemoDual","mainBinaryName":"demo-dual","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tauri_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"dual":{"command":"./target/release/demo-dual-mcp.exe","args":[]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tauri_dir.join("package.json"),
+            r#"{"name":"demo-dual","scripts":{"tauri:build":"tauri build"}}"#,
+        )
+        .unwrap();
+        std::fs::write(tauri_dir.join("scripts/build-release.ps1"), "Write-Host OK\n").unwrap();
+        std::fs::write(tauri_dir.join("ui/src/App.tsx"), "export {};\n").unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let added = svc
+            .add_app_from_path(&tauri_dir.to_string_lossy(), None, None)
+            .unwrap();
+        assert_eq!(added.app.kind, AppKind::TauriMcp);
+        assert!(
+            added
+                .app
+                .build_config
+                .as_ref()
+                .unwrap()
+                .args
+                .iter()
+                .any(|a| a.contains("scripts/build-release.ps1"))
+        );
+
+        // 故意写入旧版默认 npm run tauri:build，验证 bootstrap 自动无痛自愈为 scripts/build-release.ps1
+        let mut legacy = added.app.clone();
+        legacy.build_config = Some(BuildConfig {
+            command: "npm".to_string(),
+            args: vec!["run".to_string(), "tauri:build".to_string()],
+            working_dir: Some(added.app.root_path.clone()),
+        });
+        svc.update_app(legacy).unwrap();
+        let boot = svc.bootstrap().unwrap();
+        let healed = boot
+            .registry
+            .apps
+            .iter()
+            .find(|a| a.id == added.app.id)
+            .unwrap();
+        assert!(
+            healed
+                .build_config
+                .as_ref()
+                .unwrap()
+                .args
+                .iter()
+                .any(|a| a.contains("scripts/build-release.ps1"))
+        );
+
+        // 批量新鲜度检查应识别为 MissingRelease
+        let all = svc.check_all_freshness().unwrap();
+        let f_before = all.get(&added.app.id).unwrap();
+        assert_eq!(f_before.status, BuildFreshnessStatus::MissingRelease);
+        assert!(f_before.is_source_project);
+
+        // 模拟构建生成桌面与 MCP 两个 Release 产物，调用 refresh_app_after_build 自动回填 standalone_exe 与最新状态
+        std::fs::create_dir_all(tauri_dir.join("target/release")).unwrap();
+        std::fs::write(tauri_dir.join("target/release/demo-dual.exe"), b"MZ").unwrap();
+        std::fs::write(tauri_dir.join("target/release/demo-dual-mcp.exe"), b"MZ").unwrap();
+
+        let refreshed = svc.refresh_app_after_build(&added.app.id).unwrap();
+        assert_eq!(refreshed.freshness.status, BuildFreshnessStatus::UpToDate);
+        assert!(
+            refreshed
+                .app
+                .mcp
+                .as_ref()
+                .and_then(|m| m.standalone_exe.as_deref())
+                .is_some_and(|p| p.ends_with("demo-dual.exe"))
+        );
+    }
+
+    #[test]
+    fn prefers_readme_title_over_folder_name_and_respects_custom_alias() {
+        let state_tmp = TempDir::new().unwrap();
+        let ws_tmp = TempDir::new().unwrap();
+
+        // 1. 有 README 时取 README 一级标题，而非英文目录名或 plugin.json 英文名
+        let proj_dir = ws_tmp.path().join("projects-mgr");
+        std::fs::create_dir_all(proj_dir.join("src-tauri")).unwrap();
+        std::fs::write(
+            proj_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"projects-mgr":{"command":"./target/release/projects-mgr-mcp.exe","args":[]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(proj_dir.join("plugin.json"), r#"{"id":"pm","name":"projects-mgr"}"#).unwrap();
+        std::fs::write(proj_dir.join("README.md"), "# 开发平台\n\n> 多项目工作台\n").unwrap();
+
+        // 2. 无 README 时取主 .exe 名而非英文目录名
+        let src_dir = ws_tmp.path().join("english-folder");
+        std::fs::create_dir_all(src_dir.join("target/release")).unwrap();
+        std::fs::write(src_dir.join("Cargo.toml"), "[package]\nname = \"ash_renderer\"\n").unwrap();
+        std::fs::write(src_dir.join("target/release/ash_renderer.exe"), b"MZ").unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let a1 = svc.add_app_from_path(&proj_dir.to_string_lossy(), None, None).unwrap();
+        assert_eq!(a1.app.name, "开发平台");
+        assert_eq!(a1.app.original_name, "开发平台");
+
+        let a2 = svc.add_app_from_path(&src_dir.to_string_lossy(), None, None).unwrap();
+        assert_eq!(a2.app.name, "ash_renderer");
+
+        // 3. 当 README 标题更新后，未自定义别名的应用在 bootstrap 自动同步新标题
+        std::fs::write(proj_dir.join("README.md"), "# 项目开发台\n\n> 新简介\n").unwrap();
+        let boot1 = svc.bootstrap().unwrap();
+        let found1 = boot1.registry.apps.iter().find(|a| a.id == a1.app.id).unwrap();
+        assert_eq!(found1.name, "项目开发台");
+        assert_eq!(found1.original_name, "项目开发台");
+
+        // 4. 若用户手动修改了别名，bootstrap 保留用户自定义别名不被覆盖
+        let mut custom = found1.clone();
+        custom.name = "我的专属工作台".to_string();
+        svc.update_app(custom).unwrap();
+        std::fs::write(proj_dir.join("README.md"), "# 开发平台\n").unwrap();
+        let boot2 = svc.bootstrap().unwrap();
+        let found2 = boot2.registry.apps.iter().find(|a| a.id == a1.app.id).unwrap();
+        assert_eq!(found2.name, "我的专属工作台");
+        assert_eq!(found2.original_name, "开发平台");
     }
 }

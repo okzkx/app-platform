@@ -1,5 +1,7 @@
 //! Tauri v2 薄命令转发层：全部业务逻辑委托给 `app_platform::service::AppPlatformService`。
 
+use std::collections::BTreeMap;
+
 use app_platform::detector::source_exe::SourceTargetInfo;
 use app_platform::launcher::{BuildJobSnapshot, LaunchedInstance, LogSnapshot};
 use app_platform::mcp_host::{McpEmbeddedSessionDto, McpSessionSummaryDto};
@@ -8,7 +10,9 @@ use app_platform::model::{
     DetectedAppCandidate, FreshnessInfo, LaunchProfile, ProcessActionResult,
     RuntimeOverviewSnapshot, WorkSet,
 };
-use app_platform::service::{AddAppResult, BatchAddResult, BootstrapPayload, WorkSetLaunchResult};
+use app_platform::service::{
+    AddAppResult, BatchAddResult, BootstrapPayload, BuildRefreshResult, WorkSetLaunchResult,
+};
 use tauri::State;
 
 use crate::AppState;
@@ -291,6 +295,29 @@ pub async fn app_check_freshness(
     tauri::async_runtime::spawn_blocking(move || svc.check_app_freshness(&app_id))
         .await
         .map_err(|e| format!("检查源码新鲜度异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_check_all_freshness(
+    state: State<'_, AppState>,
+) -> Result<BTreeMap<String, FreshnessInfo>, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.check_all_freshness())
+        .await
+        .map_err(|e| format!("批量检查源码新鲜度异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_refresh_after_build(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<BuildRefreshResult, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.refresh_app_after_build(&app_id))
+        .await
+        .map_err(|e| format!("构建后刷新目标异常：{e}"))?
         .map_err(|e| e.to_string())
 }
 

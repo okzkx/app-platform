@@ -79,7 +79,34 @@ impl Default for BuildConfig {
     }
 }
 
-/// 源码与已编译 EXE 的轻量新鲜度检查结果。
+/// 源码工程 Release 构建新鲜度状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildFreshnessStatus {
+    /// 非源码工程（普通无源码软件或无源码纯二进制插件）
+    #[default]
+    NotApplicable,
+    /// 缺少 Release 构建产物（从未构建、仅有 Debug，或双宿工程缺少桌面/MCP 任一 Release 产物）
+    MissingRelease,
+    /// 已有 Release 产物，但源码文件、源码 Git 提交或声明版本号晚于当前构建
+    Outdated,
+    /// 当前 Release 产物已覆盖最新源码与最新版本
+    UpToDate,
+}
+
+/// 源码工程单个 Release 产物的核验明细（如桌面 Release、MCP 服务、MCP 前端包）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCheckItem {
+    pub label: String,
+    pub path: String,
+    pub exists: bool,
+    pub is_release: bool,
+    pub modified_at: Option<i64>,
+    pub is_stale: bool,
+}
+
+/// 源码与已编译产物的版本/新鲜度综合检查结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FreshnessInfo {
@@ -88,6 +115,20 @@ pub struct FreshnessInfo {
     pub source_modified_at: Option<i64>,
     pub source_is_newer: bool,
     pub hint: String,
+    pub status: BuildFreshnessStatus,
+    pub is_source_project: bool,
+    pub project_tech: String,
+    pub release_exists: bool,
+    pub has_debug_only: bool,
+    pub source_version: Option<String>,
+    pub built_version: Option<String>,
+    pub version_mismatch: bool,
+    pub newest_source_file: Option<String>,
+    pub git_head_short: Option<String>,
+    pub git_head_time: Option<i64>,
+    pub git_dirty: bool,
+    pub artifacts: Vec<ArtifactCheckItem>,
+    pub recommended_build: Option<BuildConfig>,
 }
 
 /// SEP-1865 MCP App 元数据（来自 `mcp_config.json` 与 `plugin.json`）。

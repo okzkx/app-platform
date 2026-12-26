@@ -2,6 +2,7 @@
 //! 支持单个目录 / `.exe` / `.lnk` 精准识别与父目录批量扫描，严禁向目标目录写入任何私有文件。
 
 pub mod desktop_exe;
+pub mod freshness;
 pub mod source_exe;
 pub mod tauri_detect;
 
@@ -12,7 +13,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::model::{AppEntry, AppKind, DetectedAppCandidate, LaunchProfile};
-use crate::storage::{make_stable_id, normalize_path_str, path_compare_key};
+use crate::storage::{
+    make_stable_id, normalize_path_str, path_compare_key, resolve_preferred_app_name,
+};
 
 /// 对单个用户选定路径（目录、`.exe` 或 `.lnk` 快捷方式）执行智能识别。
 pub fn detect_path(
@@ -198,11 +201,7 @@ fn detect_file(
     // 若所选 .exe 位于 Cargo/CMake 构建产物目录下，仍归类为源码 EXE 并保留用户显式挑选的目标
     if let Some(source_root) = find_enclosing_source_root(file_path) {
         let root_norm = normalize_path_str(&source_root);
-        let suggested = file_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("App")
-            .to_string();
+        let suggested = resolve_preferred_app_name(&source_root, None, Some(file_path), None);
         let all_exes = source_exe::discover_source_exes(&source_root);
         let mut candidate_exes = vec![norm_exe.clone()];
         for exe in all_exes {
@@ -229,11 +228,7 @@ fn detect_file(
     }
 
     let root_norm = normalize_path_str(&parent_dir);
-    let stem = file_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("App")
-        .to_string();
+    let stem = resolve_preferred_app_name(&parent_dir, None, Some(file_path), None);
     let mut candidate_exes = vec![norm_exe.clone()];
     for extra in desktop_exe::scan_desktop_exes(&parent_dir) {
         if !candidate_exes
