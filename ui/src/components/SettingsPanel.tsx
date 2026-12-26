@@ -78,7 +78,7 @@ const THEME_CARDS: {
   {
     id: 'clean_white',
     label: '浅白模式',
-    desc: '素净冷白画布与纯白浮卡',
+    desc: '清爽浅白配纯白浮卡',
     topbar: '#f0f3f7',
     canvas: '#f8f9fb',
     rail: '#f0f3f7',
