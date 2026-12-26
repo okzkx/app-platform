@@ -76,6 +76,15 @@ export interface ArtifactCheckItem {
   isRelease: boolean;
   modifiedAt?: number | null;
   isStale: boolean;
+  optional?: boolean;
+}
+
+export interface BuildPreset {
+  id: string;
+  label: string;
+  description: string;
+  isDefault: boolean;
+  config: BuildConfig;
 }
 
 export interface FreshnessInfo {
@@ -98,6 +107,7 @@ export interface FreshnessInfo {
   gitDirty: boolean;
   artifacts: ArtifactCheckItem[];
   recommendedBuild?: BuildConfig | null;
+  buildPresets?: BuildPreset[];
 }
 
 export interface BuildRefreshResult {

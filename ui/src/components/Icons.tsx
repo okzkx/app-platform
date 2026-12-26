@@ -309,3 +309,14 @@ export const IconBuild: React.FC<IconProps> = ({ size = 13, className }) => (
     />
   </svg>
 );
+
+export const IconFilter: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M2.4 3.4H13.6L9.4 8.2V12.2L6.6 13.4V8.2L2.4 3.4Z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

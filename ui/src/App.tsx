@@ -40,6 +40,12 @@ import type { HostBridge } from './host/types';
 import { navEntryEquals, type NavEntry } from './shortcuts';
 import { defaultTransport, type AppPlatformTransport } from './transport';
 import {
+  needsBuildForBatchMode,
+  resolveBatchBuildConfig,
+  type BatchBuildMode,
+  type BatchBuildProgress,
+} from './buildCommand';
+import {
   DEFAULT_PREFERENCES,
   DEFAULT_UI_ZOOM,
   EMPTY_RUNTIME_OVERVIEW,
@@ -109,6 +115,40 @@ export const App: React.FC<AppProps> = ({
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
   const [freshnessByApp, setFreshnessByApp] = useState<Record<string, FreshnessInfo>>({});
   const [buildingAppIds, setBuildingAppIds] = useState<Set<string>>(new Set());
+  const [batchMode, setBatchMode] = useState<BatchBuildMode>('mcp_default');
+  const [batchBuild, setBatchBuild] = useState<BatchBuildProgress>({
+    active: false,
+    mode: 'mcp_default',
+    total: 0,
+    completed: 0,
+    succeeded: 0,
+    failed: 0,
+    currentAppId: null,
+    currentAppName: null,
+  });
+  const batchQueueRef = useRef<{
+    active: boolean;
+    mode: BatchBuildMode;
+    total: number;
+    completed: number;
+    succeeded: number;
+    failed: number;
+    currentAppId: string | null;
+    pendingIds: string[];
+  }>({
+    active: false,
+    mode: 'mcp_default',
+    total: 0,
+    completed: 0,
+    succeeded: 0,
+    failed: 0,
+    currentAppId: null,
+    pendingIds: [],
+  });
+  const appsRef = useRef(registry.apps);
+  appsRef.current = registry.apps;
+  const freshnessRef = useRef(freshnessByApp);
+  freshnessRef.current = freshnessByApp;
   const [forceLogsNonce, setForceLogsNonce] = useState(0);
   const [confirmKillActive, setConfirmKillActive] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -139,6 +179,186 @@ export const App: React.FC<AppProps> = ({
       return next;
     });
   }, []);
+
+  const syncBatchSnapshot = useCallback(() => {
+    const q = batchQueueRef.current;
+    const curName = q.currentAppId
+      ? appsRef.current.find((a) => a.id === q.currentAppId)?.name ?? q.currentAppId
+      : null;
+    setBatchBuild({
+      active: q.active,
+      mode: q.mode,
+      total: q.total,
+      completed: q.completed,
+      succeeded: q.succeeded,
+      failed: q.failed,
+      currentAppId: q.currentAppId,
+      currentAppName: curName,
+    });
+  }, []);
+
+  const startNextInBatchQueue = useCallback(async () => {
+    const q = batchQueueRef.current;
+    while (q.active && q.pendingIds.length > 0) {
+      const nextId = q.pendingIds.shift()!;
+      const appObj = appsRef.current.find((a) => a.id === nextId);
+      if (!appObj) {
+        q.completed += 1;
+        q.failed += 1;
+        continue;
+      }
+      const cfg = resolveBatchBuildConfig(appObj, freshnessRef.current[nextId], q.mode);
+      q.currentAppId = nextId;
+      syncBatchSnapshot();
+      try {
+        const st = await transport.startBuild(nextId, cfg);
+        handleBuildStateChanged(nextId, st.state);
+        return;
+      } catch (e) {
+        q.completed += 1;
+        q.failed += 1;
+        q.currentAppId = null;
+        showToast(
+          `「${appObj.name}」启动构建失败（已跳过继续下一项）：${
+            e instanceof Error ? e.message : String(e)
+          }`,
+          'error',
+        );
+      }
+    }
+
+    if (q.active) {
+      const { succeeded, failed } = q;
+      q.active = false;
+      q.currentAppId = null;
+      q.pendingIds = [];
+      syncBatchSnapshot();
+      refreshAllFreshness();
+      showToast(
+        failed > 0
+          ? `全部构建完成：成功 ${succeeded} 项，失败 ${failed} 项`
+          : `一键全部构建完成：${succeeded} 个工程均已更新到最新`,
+        failed > 0 ? 'info' : 'ok',
+      );
+    }
+  }, [transport, handleBuildStateChanged, syncBatchSnapshot, refreshAllFreshness, showToast]);
+
+  const handleBuildFinishedForBatch = useCallback(
+    (appId: string, state: BuildJobState) => {
+      const q = batchQueueRef.current;
+      if (!q.active || q.currentAppId !== appId) return;
+      q.completed += 1;
+      if (state === 'succeeded') q.succeeded += 1;
+      else q.failed += 1;
+      q.currentAppId = null;
+      syncBatchSnapshot();
+      void startNextInBatchQueue();
+    },
+    [syncBatchSnapshot, startNextInBatchQueue],
+  );
+
+  const handleStartBuildAll = useCallback(
+    (mode: BatchBuildMode) => {
+      if (batchQueueRef.current.active) return;
+      const targets = appsRef.current
+        .filter(
+          (a) =>
+            needsBuildForBatchMode(freshnessRef.current[a.id], mode) &&
+            !buildingAppIds.has(a.id),
+        )
+        .map((a) => a.id);
+      if (targets.length === 0) {
+        showToast('当前方案下全部源码工程均已是最新，无需构建', 'ok');
+        return;
+      }
+      batchQueueRef.current = {
+        active: true,
+        mode,
+        total: targets.length,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        currentAppId: null,
+        pendingIds: targets,
+      };
+      syncBatchSnapshot();
+      showToast(
+        `已启动顺序全部构建（共 ${targets.length} 个工程，${
+          mode === 'full_all' ? '含桌面 Release 全套' : 'MCP 默认方案'
+        }）`,
+        'info',
+      );
+      void startNextInBatchQueue();
+    },
+    [buildingAppIds, syncBatchSnapshot, showToast, startNextInBatchQueue],
+  );
+
+  const handleCancelBuildAll = useCallback(() => {
+    const q = batchQueueRef.current;
+    const curId = q.currentAppId;
+    q.active = false;
+    q.pendingIds = [];
+    q.currentAppId = null;
+    syncBatchSnapshot();
+    if (curId) {
+      void transport
+        .cancelBuild(curId)
+        .then((st) => handleBuildStateChanged(curId, st.state))
+        .catch(() => {});
+    }
+    showToast('已取消剩余全部构建队列并清理当前构建进程', 'info');
+  }, [syncBatchSnapshot, transport, handleBuildStateChanged, showToast]);
+
+  // 接管用户切离当前详情卡后仍在后台执行的构建任务，确保多工程并发/队列构建完成后自动刷新状态与清册
+  useEffect(() => {
+    if (buildingAppIds.size === 0) return;
+    const timer = window.setInterval(() => {
+      const ids = Array.from(buildingAppIds);
+      for (const id of ids) {
+        const isForegroundCard =
+          prefs.activeView === 'workbench' &&
+          prefs.selectedAppId === id &&
+          activeEmbeddedAppId !== id;
+        if (isForegroundCard) continue;
+        void transport
+          .getBuildStatus(id)
+          .then(async (st) => {
+            if (st.state === 'running') return;
+            handleBuildStateChanged(id, st.state);
+            const name = appsRef.current.find((a) => a.id === id)?.name ?? id;
+            if (st.state === 'succeeded') {
+              try {
+                const refreshed = await transport.refreshAppAfterBuild(id);
+                setRegistry(refreshed.registry);
+                handleFreshnessChanged(id, refreshed.freshness);
+                if (!batchQueueRef.current.active) {
+                  showToast(`「${name}」构建成功，已自动刷新状态`, 'ok');
+                }
+              } catch {
+                refreshAllFreshness();
+              }
+            } else if (st.state === 'failed') {
+              refreshAllFreshness();
+              showToast(st.message || `「${name}」构建失败，请切到日志页查看原因`, 'error');
+            }
+            handleBuildFinishedForBatch(id, st.state);
+          })
+          .catch(() => {});
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [
+    buildingAppIds,
+    prefs.activeView,
+    prefs.selectedAppId,
+    activeEmbeddedAppId,
+    transport,
+    handleBuildStateChanged,
+    handleFreshnessChanged,
+    handleBuildFinishedForBatch,
+    refreshAllFreshness,
+    showToast,
+  ]);
 
   const loadBootstrap = useCallback(async () => {
     setRefreshing(true);
@@ -1044,6 +1264,10 @@ export const App: React.FC<AppProps> = ({
             embeddedAppIds={embeddedAppIdSet}
             freshnessByApp={freshnessByApp}
             buildingAppIds={buildingAppIds}
+            batchMode={batchMode}
+            batchBuild={batchBuild}
+            onStartBuildAll={handleStartBuildAll}
+            onCancelBuildAll={handleCancelBuildAll}
             onResizeWidth={(w) => setPrefs((p) => ({ ...p, sidebarWidth: w }))}
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
@@ -1095,6 +1319,13 @@ export const App: React.FC<AppProps> = ({
                     embeddedAppIds={embeddedAppIdSet}
                     freshnessByApp={freshnessByApp}
                     buildingAppIds={buildingAppIds}
+                    batchMode={batchMode}
+                    batchBuild={batchBuild}
+                    onChangeBatchMode={setBatchMode}
+                    onStartBuildAll={handleStartBuildAll}
+                    onCancelBuildAll={handleCancelBuildAll}
+                    onStartBuildApp={handleStartBuildFromMenu}
+                    onCancelBuildApp={handleCancelBuildFromMenu}
                     onOpenAddModal={() => setAddModalOpen(true)}
                     onSelectIntro={handleSelectAppIntro}
                     onOpenEmbedded={handleOpenEmbedded}
@@ -1154,6 +1385,7 @@ export const App: React.FC<AppProps> = ({
                     onAppUsed={recordAppUsageLocal}
                     onFreshnessChanged={handleFreshnessChanged}
                     onBuildStateChanged={handleBuildStateChanged}
+                    onBuildFinished={(id, st) => handleBuildFinishedForBatch(id, st)}
                     onNotify={showToast}
                     onOpenMcpGuide={() => setMcpGuideOpen(true)}
                     extraRuntimeSlot={
@@ -1269,6 +1501,11 @@ export const App: React.FC<AppProps> = ({
               embeddedAppIds={embeddedAppIdSet}
               freshnessByApp={freshnessByApp}
               buildingAppIds={buildingAppIds}
+              batchMode={batchMode}
+              batchBuild={batchBuild}
+              onChangeBatchMode={setBatchMode}
+              onStartBuildAll={handleStartBuildAll}
+              onCancelBuildAll={handleCancelBuildAll}
               onSelectApp={handleSelectAppIntro}
               onOpenEmbedded={handleOpenEmbedded}
               onLaunchApp={handleLaunchAppSimple}

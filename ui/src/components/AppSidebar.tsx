@@ -15,15 +15,22 @@ import {
   type SidebarFilter,
   type SidebarSort,
 } from '../types';
-import { getFreshnessBadgeMeta } from '../buildCommand';
+import {
+  getFreshnessBadgeMeta,
+  needsBuildForBatchMode,
+  type BatchBuildMode,
+  type BatchBuildProgress,
+} from '../buildCommand';
 import { useContextMenu } from './ContextMenu';
 import {
   buildAppContextMenuItems,
   type AppContextMenuCallbacks,
 } from './appContextMenu';
 import {
+  IconBuild,
   IconCheck,
   IconEmbed,
+  IconFilter,
   IconManage,
   IconPlay,
   IconPlus,
@@ -46,6 +53,10 @@ interface AppSidebarProps {
   embeddedAppIds?: Set<string>;
   freshnessByApp?: Record<string, FreshnessInfo>;
   buildingAppIds?: Set<string>;
+  batchMode?: BatchBuildMode;
+  batchBuild?: BatchBuildProgress;
+  onStartBuildAll?: (mode: BatchBuildMode) => void;
+  onCancelBuildAll?: () => void;
   onResizeWidth: (width: number) => void;
   onResizeCommit: (width: number) => void;
   onChangeFilter: (filter: SidebarFilter) => void;
@@ -95,6 +106,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   embeddedAppIds,
   freshnessByApp,
   buildingAppIds,
+  batchMode = 'mcp_default',
+  batchBuild,
+  onStartBuildAll,
+  onCancelBuildAll,
   onResizeWidth,
   onResizeCommit,
   onChangeFilter,
@@ -112,22 +127,35 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 }) => {
   const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(width);
   const sortWrapRef = useRef<HTMLDivElement>(null);
+  const filterWrapRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!sortOpen) return;
+    if (!sortOpen && !filterOpen) return;
     const onDocDown = (e: MouseEvent) => {
-      if (sortWrapRef.current && !sortWrapRef.current.contains(e.target as Node)) {
+      if (sortOpen && sortWrapRef.current && !sortWrapRef.current.contains(e.target as Node)) {
         setSortOpen(false);
+      }
+      if (filterOpen && filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
     return () => document.removeEventListener('mousedown', onDocDown);
-  }, [sortOpen]);
+  }, [sortOpen, filterOpen]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    }
+  }, [searchOpen]);
 
   const isRunningApp = (appId: string) => {
     const rt = runtimeByApp[appId];
@@ -197,10 +225,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   }, [apps, filter, sort, query, runtimeByApp, embeddedAppIds]);
 
   const activeSortOpt = getSidebarSortOption(sort);
+  const activeFilterOpt = FILTER_OPTIONS.find((o) => o.id === filter) ?? FILTER_OPTIONS[0];
   const pinnedInList = useMemo(() => filtered.filter((a) => a.pinned), [filtered]);
   const unpinnedInList = useMemo(() => filtered.filter((a) => !a.pinned), [filtered]);
   const showSectionSplit =
     filter !== 'pinned' && pinnedInList.length > 0 && unpinnedInList.length > 0;
+  const pendingBuildCount = useMemo(
+    () => apps.filter((a) => needsBuildForBatchMode(freshnessByApp?.[a.id], batchMode)).length,
+    [apps, freshnessByApp, batchMode],
+  );
 
   const handleMouseDownResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -235,6 +268,74 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <div className="ap-sb-actions">
             <button
               type="button"
+              className={`ap-icon-btn ap-sb-icon-btn ${searchOpen || query ? 'is-active' : ''}`}
+              onClick={() => {
+                if (searchOpen) {
+                  setQuery('');
+                  setSearchOpen(false);
+                } else {
+                  setFilterOpen(false);
+                  setSortOpen(false);
+                  setSearchOpen(true);
+                }
+              }}
+              title={searchOpen ? '收起并清空搜索' : '搜索应用名、路径或分组'}
+              aria-label="搜索应用"
+              aria-expanded={searchOpen}
+            >
+              <IconSearch size={12} />
+            </button>
+
+            <div className="ap-sort-wrap" ref={filterWrapRef}>
+              <button
+                type="button"
+                className={`ap-icon-btn ap-sb-icon-btn ${filterOpen || filter !== 'all' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setSortOpen(false);
+                  setFilterOpen((v) => !v);
+                }}
+                title={
+                  filter !== 'all'
+                    ? `当前分类筛选：${activeFilterOpt.label}（点击切换或清除）`
+                    : '按类型或状态筛选应用'
+                }
+                aria-label="分类筛选"
+                aria-expanded={filterOpen}
+              >
+                <IconFilter size={12} />
+                {filter !== 'all' && <span className="ap-sb-action-dot" aria-hidden="true" />}
+              </button>
+              {filterOpen && (
+                <div className="ap-sort-menu ap-filter-menu" role="menu" aria-label="按类型筛选">
+                  <div className="ap-sort-menu-label">分类筛选</div>
+                  {FILTER_OPTIONS.map((opt) => {
+                    const num = counts[opt.id as keyof typeof counts] ?? 0;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={filter === opt.id}
+                        className={`ap-sort-item ${filter === opt.id ? 'is-active' : ''}`}
+                        onClick={() => {
+                          onChangeFilter(opt.id);
+                          setFilterOpen(false);
+                        }}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="ap-filter-menu-right">
+                          <span className="ap-mono ap-filter-menu-num">{num}</span>
+                          {filter === opt.id && <IconCheck size={11} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
               className="ap-icon-btn ap-sb-icon-btn"
               onClick={onOpenAddModal}
               title="添加应用或扫描目录"
@@ -246,7 +347,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <button
                 type="button"
                 className={`ap-sb-sort-pill ${sortOpen || sort !== 'default' ? 'is-active' : ''}`}
-                onClick={() => setSortOpen((v) => !v)}
+                onClick={() => {
+                  setFilterOpen(false);
+                  setSortOpen((v) => !v);
+                }}
                 title={`当前排序：${activeSortOpt.label}（点击切换，收藏置顶始终排在最前）`}
                 aria-label={`排序方式：${activeSortOpt.label}`}
                 aria-expanded={sortOpen}
@@ -305,48 +409,96 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
         )}
 
-        {/* 暖纸搜索框与无框轻筛选条 */}
-        <div className="ap-sidebar-head">
-          <div className="ap-search-box">
-            <IconSearch size={12} className="ap-search-ico" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索应用名、路径或分组..."
-              aria-label="筛选应用"
-            />
-            {query && (
+        {/* 默认收起不占空间：仅在点击搜索图标或激活分类筛选时按需展开 */}
+        {(searchOpen || query || filter !== 'all') && (
+          <div className="ap-sidebar-head">
+            {(searchOpen || query) && (
+              <div className="ap-search-box">
+                <IconSearch size={12} className="ap-search-ico" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setQuery('');
+                      setSearchOpen(false);
+                    }
+                  }}
+                  placeholder="搜索应用名、路径或分组..."
+                  aria-label="筛选应用"
+                />
+                <button
+                  type="button"
+                  className="ap-icon-btn ap-sb-clear-btn"
+                  onClick={() => {
+                    setQuery('');
+                    setSearchOpen(false);
+                  }}
+                  aria-label="关闭搜索"
+                  title="清空并收起搜索"
+                >
+                  <IconX size={10} />
+                </button>
+              </div>
+            )}
+
+            {filter !== 'all' && (
+              <div className="ap-sb-active-filter">
+                <span>
+                  分类：<strong>{activeFilterOpt.label}</strong>
+                  <span className="ap-mono" style={{ marginLeft: 4 }}>
+                    ({counts[filter as keyof typeof counts] ?? filtered.length})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="ap-icon-btn ap-sb-clear-btn"
+                  onClick={() => onChangeFilter('all')}
+                  aria-label="清除分类筛选"
+                  title="恢复显示全部应用"
+                >
+                  <IconX size={10} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 仅当存在待更新/未构建工程或批量构建进行中时展示轻巧快捷队列条 */}
+        {onStartBuildAll && (batchBuild?.active || pendingBuildCount > 0) && (
+          <div className={`ap-sb-batch-bar ${batchBuild?.active ? 'is-running' : ''}`}>
+            <span className="ap-sb-batch-text" title={batchBuild?.currentAppName || undefined}>
+              {batchBuild?.active
+                ? `构建 ${batchBuild.completed + 1}/${batchBuild.total} · ${batchBuild.currentAppName ?? ''}`
+                : `${pendingBuildCount} 个工程待构建`}
+            </span>
+            {batchBuild?.active ? (
+              onCancelBuildAll && (
+                <button
+                  type="button"
+                  className="ap-btn ap-btn-danger ap-btn-sm"
+                  style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                  onClick={onCancelBuildAll}
+                >
+                  取消
+                </button>
+              )
+            ) : (
               <button
                 type="button"
-                className="ap-icon-btn ap-sb-clear-btn"
-                onClick={() => setQuery('')}
-                aria-label="清空筛选"
+                className="ap-btn ap-btn-accent-soft ap-btn-sm"
+                style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                onClick={() => onStartBuildAll(batchMode)}
+                title="按顺序将全部待更新工程构建到最新"
               >
-                <IconX size={10} />
+                <IconBuild size={10} />
+                <span>全部构建</span>
               </button>
             )}
           </div>
-
-          <div className="ap-filter-row" role="tablist" aria-label="按类型筛选">
-            {FILTER_OPTIONS.map((opt) => {
-              const num = counts[opt.id as keyof typeof counts] ?? 0;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === opt.id}
-                  className={`ap-chip ${opt.tone ?? ''} ${filter === opt.id ? 'is-active' : ''}`}
-                  onClick={() => onChangeFilter(opt.id)}
-                >
-                  <span>{opt.label}</span>
-                  <span className="ap-chip-num ap-mono">{num}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        )}
 
         {/* 扁平透明贴纸应用列表（收藏置顶自动置顶区隔，仅选中态轻浮聚焦） */}
         <div className="ap-sidebar-list">

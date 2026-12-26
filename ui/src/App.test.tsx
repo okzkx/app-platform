@@ -660,11 +660,21 @@ describe('App workbench shell', () => {
       expect(screen.getByText('其他应用')).toBeInTheDocument();
     });
 
-    // 2. 点击「收藏」筛选芯片仅看已收藏应用
-    fireEvent.click(screen.getByRole('tab', { name: /收藏/ }));
+    // 2. 通过功能栏「分类筛选」下拉切换「收藏」仅看已收藏应用（默认态搜索框与分类条已收拢隐藏）
+    expect(screen.queryByLabelText('筛选应用')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '分类筛选' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /收藏/ }));
     expect(screen.getByText('Projects Mgr')).toBeInTheDocument();
     expect(screen.queryByText('feishu-claude-app')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /全部/ }));
+    fireEvent.click(screen.getByRole('button', { name: '清除分类筛选' }));
+
+    // 2b. 点击功能栏「搜索应用」图标可按需展开搜索框
+    fireEvent.click(screen.getByRole('button', { name: '搜索应用' }));
+    const sbSearch = screen.getByLabelText('筛选应用');
+    fireEvent.change(sbSearch, { target: { value: 'bevy' } });
+    expect(screen.queryByText('feishu-claude-app')).not.toBeInTheDocument();
+    fireEvent.keyDown(sbSearch, { key: 'Escape' });
+    expect(screen.queryByLabelText('筛选应用')).not.toBeInTheDocument();
 
     // 3. 切换显式排序胶囊为「最近使用」，仅点击应用查看介绍绝不计入最近使用
     fireEvent.click(screen.getByRole('button', { name: /排序方式/ }));
@@ -736,27 +746,53 @@ describe('App workbench shell', () => {
       gitDirty: false,
       artifacts: [
         {
-          label: '桌面 Release',
-          path: 'F:\\okzkx\\projects-mgr\\target\\release\\projects-mgr.exe',
-          exists: true,
-          isRelease: true,
-          modifiedAt: 1766500000,
-          isStale: false,
-        },
-        {
           label: 'MCP 服务',
           path: 'F:\\okzkx\\projects-mgr\\target\\release\\projects-mgr-mcp.exe',
           exists: false,
           isRelease: true,
           modifiedAt: null,
           isStale: true,
+          optional: false,
+        },
+        {
+          label: '桌面 Release',
+          path: 'F:\\okzkx\\projects-mgr\\target\\release\\projects-mgr.exe',
+          exists: true,
+          isRelease: true,
+          modifiedAt: 1766500000,
+          isStale: false,
+          optional: true,
         },
       ],
       recommendedBuild: {
         command: 'powershell',
-        args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1'],
+        args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1', '-Target', 'agy,mcp'],
         workingDir: 'F:\\okzkx\\projects-mgr',
       },
+      buildPresets: [
+        {
+          id: 'mcp_default',
+          label: 'MCP 服务 + 前端（默认）',
+          description: '仅构 MCP 服务与前端',
+          isDefault: true,
+          config: {
+            command: 'powershell',
+            args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1', '-Target', 'agy,mcp'],
+            workingDir: 'F:\\okzkx\\projects-mgr',
+          },
+        },
+        {
+          id: 'full_all',
+          label: '全套构建（前端 + MCP + 桌面 Release）',
+          description: '全套构建含桌面',
+          isDefault: false,
+          config: {
+            command: 'powershell',
+            args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1'],
+            workingDir: 'F:\\okzkx\\projects-mgr',
+          },
+        },
+      ],
     };
     const outdatedBevyFreshness = {
       exeExists: true,
@@ -776,6 +812,19 @@ describe('App workbench shell', () => {
         args: ['build', '--release'],
         workingDir: 'F:\\okzkx\\bevy',
       },
+      buildPresets: [
+        {
+          id: 'release',
+          label: '构建 Release（默认）',
+          description: '构建正式 Release',
+          isDefault: true,
+          config: {
+            command: 'cargo',
+            args: ['build', '--release'],
+            workingDir: 'F:\\okzkx\\bevy',
+          },
+        },
+      ],
     };
 
     vi.mocked(transport.checkAllFreshness).mockResolvedValue({
@@ -788,11 +837,12 @@ describe('App workbench shell', () => {
 
     render(<App transport={transport} hostBridge={hostBridge} />);
 
-    // 1. 默认停留在「应用介绍」页即可看到缺失 Release 提醒条、缺失产物芯片、构建指令与一键构建按钮，且侧栏显示「未构建 / 待更新」
+    // 1. 默认停留在「应用介绍」页即可看到缺失 MCP 提醒条、缺失产物芯片、构建方案下拉与执行构建按钮，且侧栏显示「未构建 / 待更新」与全部构建条
     await waitFor(() => {
-      expect(screen.getByText('尚未构建完整 Release 产物')).toBeInTheDocument();
+      expect(screen.getByText('MCP 核心产物尚未构建')).toBeInTheDocument();
       expect(screen.getByText('✗ MCP 服务（未构建）')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /一键构建 Release/ })).toBeInTheDocument();
+      expect(screen.getByLabelText('选择构建方案')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /执行构建/ })).toBeInTheDocument();
       expect(screen.getByText('未构建')).toBeInTheDocument();
       expect(screen.getByText('待更新')).toBeInTheDocument();
     });
@@ -803,34 +853,25 @@ describe('App workbench shell', () => {
     expect(screen.getByRole('menuitem', { name: '构建 Release 产物' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
 
-    // 3. 切到「MCP 与配置」页签可编辑并保存 Release 构建指令
-    fireEvent.click(screen.getByRole('tab', { name: 'MCP 与配置' }));
-    const buildInput = screen.getByLabelText('Release 构建指令');
-    expect(buildInput).toHaveValue(
-      'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1',
-    );
-    fireEvent.change(buildInput, { target: { value: 'npm run tauri:build' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存指令' }));
-    await waitFor(() => {
-      expect(transport.updateApp).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: 'app_pm',
-          buildConfig: expect.objectContaining({
-            command: 'npm',
-            args: ['run', 'tauri:build'],
-          }),
-        }),
-      );
-    });
-
-    // 4. 点击「一键构建 Release」触发构建并自动切换到实时输出日志页签
-    fireEvent.click(screen.getByRole('button', { name: /一键构建 Release/ }));
+    // 3. 在介绍页下拉切换构建方案为「全套构建（含桌面 Release）」，点击执行构建即传全套指令并自动切入实时日志页
+    fireEvent.change(screen.getByLabelText('选择构建方案'), { target: { value: 'full_all' } });
+    fireEvent.click(screen.getByRole('button', { name: /执行构建/ }));
     await waitFor(() => {
       expect(transport.startBuild).toHaveBeenCalledWith(
         'app_pm',
-        expect.objectContaining({ command: 'npm', args: ['run', 'tauri:build'] }),
+        expect.objectContaining({
+          command: 'powershell',
+          args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1'],
+        }),
       );
       expect(screen.getByLabelText('过滤日志关键词')).toBeInTheDocument();
+    });
+
+    // 4. 切到「应用管理」页可直接看到「一键全部构建」与方案选择器
+    fireEvent.click(screen.getByRole('button', { name: /应用管理/ }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('全部构建方案')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /一键全部构建/ })).toBeInTheDocument();
     });
   });
 

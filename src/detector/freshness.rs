@@ -15,7 +15,8 @@ use serde_json::Value;
 
 use crate::detector::source_exe::{SourceTargetInfo, discover_source_targets};
 use crate::model::{
-    AppEntry, AppKind, ArtifactCheckItem, BuildConfig, BuildFreshnessStatus, FreshnessInfo,
+    AppEntry, AppKind, ArtifactCheckItem, BuildConfig, BuildFreshnessStatus, BuildPreset,
+    FreshnessInfo,
 };
 use crate::storage::{normalize_path_str, read_pe_file_version};
 
@@ -109,98 +110,311 @@ pub fn detect_source_project_tech(root_dir: &Path, kind: AppKind) -> Option<&'st
     None
 }
 
-/// 智能推断适合该源码工程与本机 Windows 环境的默认 Release 构建指令。
-pub fn infer_recommended_build_config(
+/// 智能推断该源码工程的全部可选构建方案（供前端下拉选择）：
+/// - 双宿 `Tauri v2 + MCP` 默认方案为「MCP 服务 + 前端」（不强制构建耗时的桌面壳 Release），同时提供「仅 MCP 前端包（秒级）」「MCP 调试版（Debug 快编）」「全套构建（含桌面 Release）」「仅桌面 Release」；
+/// - 纯 Node / Vite MCP 默认「MCP 前端包」；
+/// - 纯 Tauri 源码默认「全套前后端 Release」，可选「仅前端」「仅 Rust 后端 Release」；
+/// - Rust / CMake / .NET / Go 源码 EXE 默认 Release，可选 Debug。
+pub fn infer_build_presets(
     root_dir: &Path,
     kind: AppKind,
     active_exe: Option<&Path>,
-) -> Option<BuildConfig> {
+) -> Vec<BuildPreset> {
     if !root_dir.is_dir() {
-        return None;
+        return Vec::new();
     }
     let root_norm = normalize_path_str(root_dir);
-
-    // 1. 优先识别仓库自带统一 Release 增量构建脚本（覆盖 projects-mgr / game-platform / win-software-mgr / render-cat / app-platform）
-    if root_dir.join("scripts/build-release.ps1").is_file() {
-        return Some(BuildConfig {
-            command: preferred_powershell_cmd().to_string(),
-            args: vec![
-                "-NoProfile".to_string(),
-                "-ExecutionPolicy".to_string(),
-                "Bypass".to_string(),
-                "-File".to_string(),
-                "scripts/build-release.ps1".to_string(),
-            ],
-            working_dir: Some(root_norm),
-        });
-    }
-
     let pkg = read_package_json_meta(root_dir);
+    let ps_cmd = preferred_powershell_cmd().to_string();
+    let has_release_script = root_dir.join("scripts/build-release.ps1").is_file();
+    let script_caps = if has_release_script {
+        inspect_build_release_ps1(root_dir)
+    } else {
+        BuildReleaseScriptCaps::default()
+    };
 
-    // 2. Tauri 源码工程（含 Tauri + MCP 与纯 Tauri 源码）
+    // 1. Tauri 源码工程（分为「双宿 Tauri + MCP」与「纯 Tauri 桌面源码」）
     if has_tauri_conf(root_dir) {
-        if let Some(ref p) = pkg {
-            if let Some(val) = p.scripts.get("build:release")
-                && (!val.trim_start().to_ascii_lowercase().starts_with("pwsh")
-                    || is_pwsh_available())
+        let has_mcp = root_dir.join("mcp_config.json").is_file() || kind == AppKind::TauriMcp;
+        if has_mcp {
+            let mut presets = Vec::new();
+            let mcp_bin = find_cargo_mcp_bin_name(root_dir);
+            let mcp_ui_script = pkg.as_ref().and_then(|p| p.pick_mcp_ui_script());
+            let desktop_ui_script = pkg.as_ref().and_then(|p| p.pick_desktop_ui_script());
+
+            // 1a. 默认方案：MCP 服务 + MCP 前端包（跳过慢速桌面壳 Release）
+            let mcp_default_cfg = if has_release_script && script_caps.has_skip_tauri {
+                Some(ps_file_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &["scripts/build-release.ps1", "-SkipTauri"],
+                ))
+            } else if has_release_script && script_caps.has_target_mcp_server {
+                Some(ps_file_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &["scripts/build-release.ps1", "-Target", "mcp-server"],
+                ))
+            } else if has_release_script
+                && script_caps.target_is_array
+                && script_caps.has_target_agy
+                && script_caps.has_target_mcp
             {
-                return Some(BuildConfig {
-                    command: "npm".to_string(),
-                    args: vec!["run".to_string(), "build:release".to_string()],
-                    working_dir: Some(root_norm),
-                });
-            }
-            if p.scripts.contains_key("tauri:build") {
-                return Some(BuildConfig {
-                    command: "npm".to_string(),
-                    args: vec!["run".to_string(), "tauri:build".to_string()],
-                    working_dir: Some(root_norm),
-                });
-            }
-            if p.scripts.contains_key("tauri") {
-                return Some(BuildConfig {
-                    command: "npm".to_string(),
-                    args: vec![
-                        "run".to_string(),
-                        "tauri".to_string(),
-                        "--".to_string(),
-                        "build".to_string(),
+                Some(ps_file_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &["scripts/build-release.ps1", "-Target", "agy,mcp"],
+                ))
+            } else if has_release_script
+                && script_caps.has_target_ui
+                && script_caps.has_target_mcp
+            {
+                Some(ps_chain_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &[
+                        "& scripts/build-release.ps1 -Target ui".to_string(),
+                        "& scripts/build-release.ps1 -Target mcp".to_string(),
                     ],
-                    working_dir: Some(root_norm),
+                ))
+            } else if let Some(ref bin) = mcp_bin {
+                let mut steps = Vec::new();
+                if let Some(ref s) = mcp_ui_script {
+                    steps.push(format!("npm run {s}"));
+                }
+                steps.push(format!("cargo build --release --bin {bin}"));
+                Some(if steps.len() == 1 {
+                    BuildConfig {
+                        command: "cargo".to_string(),
+                        args: vec![
+                            "build".to_string(),
+                            "--release".to_string(),
+                            "--bin".to_string(),
+                            bin.clone(),
+                        ],
+                        working_dir: Some(root_norm.clone()),
+                    }
+                } else {
+                    ps_chain_cfg(&ps_cmd, &root_norm, &steps)
+                })
+            } else {
+                mcp_ui_script.as_ref().map(|s| BuildConfig {
+                    command: "npm".to_string(),
+                    args: vec!["run".to_string(), s.clone()],
+                    working_dir: Some(root_norm.clone()),
+                })
+            };
+
+            if let Some(cfg) = mcp_default_cfg {
+                presets.push(BuildPreset {
+                    id: "mcp_default".to_string(),
+                    label: "MCP 服务 + 前端（默认）".to_string(),
+                    description: "仅构建右侧直显所需的 MCP 前端包与 Rust MCP 后端，跳过桌面壳 Release"
+                        .to_string(),
+                    is_default: true,
+                    config: cfg,
                 });
             }
-            if p.has_tauri_cli {
-                return Some(BuildConfig {
-                    command: "npx".to_string(),
-                    args: vec!["tauri".to_string(), "build".to_string()],
-                    working_dir: Some(root_norm),
+
+            // 1b. 仅构建 MCP 前端包（秒级）
+            let mcp_ui_only_cfg = if has_release_script && script_caps.has_target_mcp_ui {
+                Some(ps_file_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &["scripts/build-release.ps1", "-Target", "mcp-ui"],
+                ))
+            } else {
+                mcp_ui_script.as_ref().map(|s| BuildConfig {
+                    command: "npm".to_string(),
+                    args: vec!["run".to_string(), s.clone()],
+                    working_dir: Some(root_norm.clone()),
+                })
+            };
+            if let Some(cfg) = mcp_ui_only_cfg
+                && presets.iter().all(|p| p.config != cfg)
+            {
+                presets.push(BuildPreset {
+                    id: "mcp_ui".to_string(),
+                    label: "仅 MCP 前端包（秒级）".to_string(),
+                    description: "只改界面或样式时 1~3 秒重新生成单文件前端，不重编 Rust".to_string(),
+                    is_default: presets.is_empty(),
+                    config: cfg,
                 });
             }
+
+            // 1c. MCP 调试版（Debug 快编，跳过 LTO，配合 MCP 宿主 Debug 回退直接右侧直显）
+            if let Some(ref bin) = mcp_bin {
+                let mut steps = Vec::new();
+                if let Some(ref s) = mcp_ui_script {
+                    steps.push(format!("npm run {s}"));
+                }
+                steps.push(format!("cargo build --bin {bin}"));
+                let dbg_cfg = if steps.len() == 1 {
+                    BuildConfig {
+                        command: "cargo".to_string(),
+                        args: vec!["build".to_string(), "--bin".to_string(), bin.clone()],
+                        working_dir: Some(root_norm.clone()),
+                    }
+                } else {
+                    ps_chain_cfg(&ps_cmd, &root_norm, &steps)
+                };
+                presets.push(BuildPreset {
+                    id: "mcp_debug".to_string(),
+                    label: "MCP 调试版（Debug 快编）".to_string(),
+                    description: "跳过 Release/LTO 优化快速编译 Debug 版 MCP 后端与前端，供右侧直显调试"
+                        .to_string(),
+                    is_default: false,
+                    config: dbg_cfg,
+                });
+            }
+
+            // 1d. 全套构建（前端 + MCP + 桌面 Release）
+            let full_cfg = if has_release_script {
+                Some(ps_file_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &["scripts/build-release.ps1"],
+                ))
+            } else {
+                infer_dual_host_tauri_mcp_build_config(root_dir, pkg.as_ref())
+                    .or_else(|| infer_standalone_tauri_full_build_config(root_dir, pkg.as_ref()))
+                    .or_else(|| infer_fallback_tauri_build_config(root_dir, pkg.as_ref()))
+            };
+            if let Some(cfg) = full_cfg {
+                presets.push(BuildPreset {
+                    id: "full_all".to_string(),
+                    label: "全套构建（前端 + MCP + 桌面 Release）".to_string(),
+                    description: "一次把前端包、MCP 服务与独立桌面窗 Release 全部构建到最新"
+                        .to_string(),
+                    is_default: presets.is_empty(),
+                    config: cfg,
+                });
+            }
+
+            // 1e. 仅桌面 Release（独立窗）
+            let desktop_only_cfg = if has_release_script
+                && script_caps.target_is_array
+                && script_caps.has_target_ui
+                && script_caps.has_target_desktop
+            {
+                Some(ps_file_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &["scripts/build-release.ps1", "-Target", "ui,desktop"],
+                ))
+            } else if has_release_script
+                && script_caps.has_target_ui
+                && script_caps.has_target_desktop
+            {
+                Some(ps_chain_cfg(
+                    &ps_cmd,
+                    &root_norm,
+                    &[
+                        "& scripts/build-release.ps1 -Target ui".to_string(),
+                        "& scripts/build-release.ps1 -Target desktop".to_string(),
+                    ],
+                ))
+            } else if tauri_has_custom_protocol_feature(root_dir) {
+                let mut steps = Vec::new();
+                if let Some(ref s) = desktop_ui_script {
+                    steps.push(format!("npm run {s}"));
+                }
+                steps.push(
+                    "cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol"
+                        .to_string(),
+                );
+                Some(ps_chain_cfg(&ps_cmd, &root_norm, &steps))
+            } else {
+                infer_fallback_tauri_build_config(root_dir, pkg.as_ref())
+            };
+            if let Some(cfg) = desktop_only_cfg
+                && presets.iter().all(|p| p.config != cfg)
+            {
+                presets.push(BuildPreset {
+                    id: "desktop_only".to_string(),
+                    label: "仅桌面 Release（独立窗）".to_string(),
+                    description: "仅构建「另开独立窗」使用的桌面端前端与 Tauri 外壳 Release"
+                        .to_string(),
+                    is_default: false,
+                    config: cfg,
+                });
+            }
+
+            return presets;
         }
-        if root_dir.join("src-tauri/Cargo.toml").is_file() {
-            if root_dir.join("Cargo.toml").is_file() {
-                return Some(BuildConfig {
+
+        // 纯 Tauri v2 源码工程（无 MCP）
+        let mut presets = Vec::new();
+        let full_cfg = if has_release_script {
+            Some(ps_file_cfg(
+                &ps_cmd,
+                &root_norm,
+                &["scripts/build-release.ps1"],
+            ))
+        } else {
+            infer_standalone_tauri_full_build_config(root_dir, pkg.as_ref())
+                .or_else(|| infer_fallback_tauri_build_config(root_dir, pkg.as_ref()))
+        };
+        if let Some(cfg) = full_cfg {
+            presets.push(BuildPreset {
+                id: "full_all".to_string(),
+                label: "全套前后端 Release（默认）".to_string(),
+                description: "依次构建前端生产包与 Tauri Rust 桌面端 Release".to_string(),
+                is_default: true,
+                config: cfg,
+            });
+        }
+        if let Some(ref s) = pkg.as_ref().and_then(|p| p.pick_desktop_ui_script()) {
+            presets.push(BuildPreset {
+                id: "ui_only".to_string(),
+                label: "仅构建前端".to_string(),
+                description: "仅重新打包桌面前端资源，不重编 Rust 后端".to_string(),
+                is_default: false,
+                config: BuildConfig {
+                    command: "npm".to_string(),
+                    args: vec!["run".to_string(), s.clone()],
+                    working_dir: Some(root_norm.clone()),
+                },
+            });
+        }
+        if tauri_has_custom_protocol_feature(root_dir) {
+            presets.push(BuildPreset {
+                id: "rust_release".to_string(),
+                label: "仅 Rust 后端 Release".to_string(),
+                description: "直接编译 Tauri Rust 桌面 Release（需前端产物已存在）".to_string(),
+                is_default: false,
+                config: BuildConfig {
                     command: "cargo".to_string(),
                     args: vec![
                         "build".to_string(),
                         "--release".to_string(),
                         "--manifest-path".to_string(),
                         "src-tauri/Cargo.toml".to_string(),
+                        "--features".to_string(),
+                        "custom-protocol".to_string(),
                     ],
                     working_dir: Some(root_norm),
-                });
-            }
-            return Some(BuildConfig {
-                command: "cargo".to_string(),
-                args: vec!["build".to_string(), "--release".to_string()],
-                working_dir: Some(normalize_path_str(root_dir.join("src-tauri"))),
+                },
             });
         }
+        return presets;
     }
 
-    // 3. Rust / Cargo 工程（始终默认构建 Release）
+    // 2. 非 Tauri 但自带 scripts/build-release.ps1 的源码工程
+    if has_release_script {
+        return vec![BuildPreset {
+            id: "release".to_string(),
+            label: "Release 构建脚本（默认）".to_string(),
+            description: "执行仓库根目录自带的 scripts/build-release.ps1".to_string(),
+            is_default: true,
+            config: ps_file_cfg(&ps_cmd, &root_norm, &["scripts/build-release.ps1"]),
+        }];
+    }
+
+    // 3. Rust / Cargo 源码 EXE
     if root_dir.join("Cargo.toml").is_file() {
-        let mut args = vec!["build".to_string(), "--release".to_string()];
+        let mut rel_args = vec!["build".to_string(), "--release".to_string()];
+        let mut dbg_args = vec!["build".to_string()];
         if let Some(exe) = active_exe
             && exe
                 .extension()
@@ -210,47 +424,117 @@ pub fn infer_recommended_build_config(
         {
             let hints = collect_cargo_bin_names(root_dir);
             if hints.contains(&stem.to_ascii_lowercase()) {
-                args.push("--bin".to_string());
-                args.push(stem.to_string());
+                rel_args.push("--bin".to_string());
+                rel_args.push(stem.to_string());
+                dbg_args.push("--bin".to_string());
+                dbg_args.push(stem.to_string());
             }
         }
-        return Some(BuildConfig {
-            command: "cargo".to_string(),
-            args,
-            working_dir: Some(root_norm),
-        });
+        return vec![
+            BuildPreset {
+                id: "release".to_string(),
+                label: "构建 Release（默认）".to_string(),
+                description: "构建带优化的正式版 Release 可执行文件".to_string(),
+                is_default: true,
+                config: BuildConfig {
+                    command: "cargo".to_string(),
+                    args: rel_args,
+                    working_dir: Some(root_norm.clone()),
+                },
+            },
+            BuildPreset {
+                id: "debug".to_string(),
+                label: "构建 Debug（快速调试）".to_string(),
+                description: "跳过优化快速编译 Debug 版本用于本地调试".to_string(),
+                is_default: false,
+                config: BuildConfig {
+                    command: "cargo".to_string(),
+                    args: dbg_args,
+                    working_dir: Some(root_norm),
+                },
+            },
+        ];
     }
 
     // 4. CMake
     if root_dir.join("CMakeLists.txt").is_file() {
-        return Some(BuildConfig {
-            command: "cmake".to_string(),
-            args: vec![
-                "--build".to_string(),
-                "build".to_string(),
-                "--config".to_string(),
-                "Release".to_string(),
-            ],
-            working_dir: Some(root_norm),
-        });
+        return vec![
+            BuildPreset {
+                id: "release".to_string(),
+                label: "CMake Release（默认）".to_string(),
+                description: "使用 CMake 构建 Release 目标".to_string(),
+                is_default: true,
+                config: BuildConfig {
+                    command: "cmake".to_string(),
+                    args: vec![
+                        "--build".to_string(),
+                        "build".to_string(),
+                        "--config".to_string(),
+                        "Release".to_string(),
+                    ],
+                    working_dir: Some(root_norm.clone()),
+                },
+            },
+            BuildPreset {
+                id: "debug".to_string(),
+                label: "CMake Debug".to_string(),
+                description: "使用 CMake 快速构建 Debug 目标".to_string(),
+                is_default: false,
+                config: BuildConfig {
+                    command: "cmake".to_string(),
+                    args: vec![
+                        "--build".to_string(),
+                        "build".to_string(),
+                        "--config".to_string(),
+                        "Debug".to_string(),
+                    ],
+                    working_dir: Some(root_norm),
+                },
+            },
+        ];
     }
 
     // 5. .NET
     if has_file_with_ext(root_dir, "sln") || has_file_with_ext(root_dir, "csproj") {
-        return Some(BuildConfig {
-            command: "dotnet".to_string(),
-            args: vec!["build".to_string(), "-c".to_string(), "Release".to_string()],
-            working_dir: Some(root_norm),
-        });
+        return vec![
+            BuildPreset {
+                id: "release".to_string(),
+                label: ".NET Release（默认）".to_string(),
+                description: "使用 dotnet 构建 Release 配置".to_string(),
+                is_default: true,
+                config: BuildConfig {
+                    command: "dotnet".to_string(),
+                    args: vec!["build".to_string(), "-c".to_string(), "Release".to_string()],
+                    working_dir: Some(root_norm.clone()),
+                },
+            },
+            BuildPreset {
+                id: "debug".to_string(),
+                label: ".NET Debug".to_string(),
+                description: "使用 dotnet 构建 Debug 配置".to_string(),
+                is_default: false,
+                config: BuildConfig {
+                    command: "dotnet".to_string(),
+                    args: vec!["build".to_string(), "-c".to_string(), "Debug".to_string()],
+                    working_dir: Some(root_norm),
+                },
+            },
+        ];
     }
 
     // 6. Go
     if root_dir.join("go.mod").is_file() {
-        return Some(BuildConfig {
-            command: "go".to_string(),
-            args: vec!["build".to_string(), ".".to_string()],
-            working_dir: Some(root_norm),
-        });
+        return vec![BuildPreset {
+            id: "release".to_string(),
+            label: "Go 构建（默认）".to_string(),
+            description: "执行 go build 编译可执行文件".to_string(),
+            is_default: true,
+            config: BuildConfig {
+                command: "go".to_string(),
+                args: vec!["build".to_string(), ".".to_string()],
+                working_dir: Some(root_norm),
+            },
+        }];
     }
 
     // 7. Node / Vite MCP 或 Electron
@@ -258,13 +542,174 @@ pub fn infer_recommended_build_config(
         && (p.is_electron || has_web_source_dir(root_dir) || kind == AppKind::TauriMcp)
         && let Some(script) = p.pick_web_build_script()
     {
-        return Some(BuildConfig {
-            command: "npm".to_string(),
-            args: vec!["run".to_string(), script],
-            working_dir: Some(root_norm),
-        });
+        return vec![BuildPreset {
+            id: "mcp_ui".to_string(),
+            label: if kind == AppKind::TauriMcp {
+                "MCP 前端包（默认）".to_string()
+            } else {
+                "前端生产构建（默认）".to_string()
+            },
+            description: format!("执行 npm run {script} 构建最新前端产物"),
+            is_default: true,
+            config: BuildConfig {
+                command: "npm".to_string(),
+                args: vec!["run".to_string(), script],
+                working_dir: Some(root_norm),
+            },
+        }];
     }
 
+    Vec::new()
+}
+
+/// 智能推断适合该源码工程与本机 Windows 环境的默认构建指令（双宿 Tauri+MCP 默认仅编 MCP 服务 + 前端）。
+pub fn infer_recommended_build_config(
+    root_dir: &Path,
+    kind: AppKind,
+    active_exe: Option<&Path>,
+) -> Option<BuildConfig> {
+    let presets = infer_build_presets(root_dir, kind, active_exe);
+    presets
+        .iter()
+        .find(|p| p.is_default)
+        .or_else(|| presets.first())
+        .map(|p| p.config.clone())
+}
+
+fn ps_file_cfg(ps_cmd: &str, root_norm: &str, tail_args: &[&str]) -> BuildConfig {
+    let mut args = vec![
+        "-NoProfile".to_string(),
+        "-ExecutionPolicy".to_string(),
+        "Bypass".to_string(),
+        "-File".to_string(),
+    ];
+    for a in tail_args {
+        args.push((*a).to_string());
+    }
+    BuildConfig {
+        command: ps_cmd.to_string(),
+        args,
+        working_dir: Some(root_norm.to_string()),
+    }
+}
+
+fn ps_chain_cfg(ps_cmd: &str, root_norm: &str, steps: &[String]) -> BuildConfig {
+    let mut script = String::new();
+    for (idx, step) in steps.iter().enumerate() {
+        if idx > 0 {
+            script.push_str("; ");
+        }
+        script.push_str(step);
+        if idx + 1 < steps.len() {
+            script.push_str("; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }");
+        } else {
+            script.push_str("; exit $LASTEXITCODE");
+        }
+    }
+    BuildConfig {
+        command: ps_cmd.to_string(),
+        args: vec![
+            "-NoProfile".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-Command".to_string(),
+            script,
+        ],
+        working_dir: Some(root_norm.to_string()),
+    }
+}
+
+#[derive(Debug, Default)]
+struct BuildReleaseScriptCaps {
+    has_skip_tauri: bool,
+    target_is_array: bool,
+    has_target_ui: bool,
+    has_target_agy: bool,
+    has_target_mcp: bool,
+    has_target_mcp_ui: bool,
+    has_target_mcp_server: bool,
+    has_target_desktop: bool,
+}
+
+fn inspect_build_release_ps1(root_dir: &Path) -> BuildReleaseScriptCaps {
+    let Ok(raw) = fs::read_to_string(root_dir.join("scripts/build-release.ps1")) else {
+        return BuildReleaseScriptCaps::default();
+    };
+    let head: String = raw.lines().take(45).collect::<Vec<_>>().join("\n");
+    let lower = head.to_ascii_lowercase();
+    BuildReleaseScriptCaps {
+        has_skip_tauri: lower.contains("$skiptauri"),
+        target_is_array: lower.contains("[string[]]$target"),
+        has_target_ui: lower.contains("'ui'") || lower.contains("\"ui\""),
+        has_target_agy: lower.contains("'agy'") || lower.contains("\"agy\""),
+        has_target_mcp: lower.contains("'mcp'") || lower.contains("\"mcp\""),
+        has_target_mcp_ui: lower.contains("'mcp-ui'") || lower.contains("\"mcp-ui\""),
+        has_target_mcp_server: lower.contains("'mcp-server'") || lower.contains("\"mcp-server\""),
+        has_target_desktop: lower.contains("'desktop'") || lower.contains("\"desktop\""),
+    }
+}
+
+fn infer_fallback_tauri_build_config(
+    root_dir: &Path,
+    pkg: Option<&PackageJsonMeta>,
+) -> Option<BuildConfig> {
+    let root_norm = normalize_path_str(root_dir);
+    if let Some(p) = pkg {
+        if let Some(val) = p.scripts.get("build:release")
+            && (!val.trim_start().to_ascii_lowercase().starts_with("pwsh") || is_pwsh_available())
+        {
+            return Some(BuildConfig {
+                command: "npm".to_string(),
+                args: vec!["run".to_string(), "build:release".to_string()],
+                working_dir: Some(root_norm),
+            });
+        }
+        if p.scripts.contains_key("tauri:build") {
+            return Some(BuildConfig {
+                command: "npm".to_string(),
+                args: vec!["run".to_string(), "tauri:build".to_string()],
+                working_dir: Some(root_norm),
+            });
+        }
+        if p.scripts.contains_key("tauri") {
+            return Some(BuildConfig {
+                command: "npm".to_string(),
+                args: vec![
+                    "run".to_string(),
+                    "tauri".to_string(),
+                    "--".to_string(),
+                    "build".to_string(),
+                ],
+                working_dir: Some(root_norm),
+            });
+        }
+        if p.has_tauri_cli {
+            return Some(BuildConfig {
+                command: "npx".to_string(),
+                args: vec!["tauri".to_string(), "build".to_string()],
+                working_dir: Some(root_norm),
+            });
+        }
+    }
+    if root_dir.join("src-tauri/Cargo.toml").is_file() {
+        if root_dir.join("Cargo.toml").is_file() {
+            return Some(BuildConfig {
+                command: "cargo".to_string(),
+                args: vec![
+                    "build".to_string(),
+                    "--release".to_string(),
+                    "--manifest-path".to_string(),
+                    "src-tauri/Cargo.toml".to_string(),
+                ],
+                working_dir: Some(root_norm),
+            });
+        }
+        return Some(BuildConfig {
+            command: "cargo".to_string(),
+            args: vec!["build".to_string(), "--release".to_string()],
+            working_dir: Some(normalize_path_str(root_dir.join("src-tauri"))),
+        });
+    }
     None
 }
 
@@ -287,10 +732,33 @@ pub fn should_upgrade_legacy_build_config(
         if !script_exists {
             return true;
         }
-        // 既有 TauriMcp 条目此前无法在前端编辑构建命令，且仓库带有统一 build-release.ps1（同时编译桌面与 MCP）
-        if kind == AppKind::TauriMcp && root_dir.join("scripts/build-release.ps1").is_file() {
+        if kind == AppKind::TauriMcp
+            && (root_dir.join("scripts/build-release.ps1").is_file()
+                || (has_tauri_conf(root_dir)
+                    && find_cargo_mcp_bin_name(root_dir).is_some()
+                    && tauri_has_custom_protocol_feature(root_dir)))
+        {
             return true;
         }
+    }
+
+    // 双宿 Tauri+MCP 旧版自动探测的全量 `scripts/build-release.ps1`（无 -Target / -SkipTauri）无痛切换为新的默认 MCP 方案
+    let is_old_full_ps1 = (cfg.command.eq_ignore_ascii_case("powershell")
+        || cfg.command.eq_ignore_ascii_case("pwsh"))
+        && cfg.args
+            == [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "scripts/build-release.ps1",
+            ];
+    if is_old_full_ps1
+        && kind == AppKind::TauriMcp
+        && let Some(rec) = infer_recommended_build_config(root_dir, kind, None)
+        && rec.args != cfg.args
+    {
+        return true;
     }
 
     // 若构建命令写成 pwsh 但本机未安装 pwsh，直接升级为本机可用 PowerShell
@@ -331,7 +799,12 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
         Some(Path::new(&active_exe_str))
     };
 
-    let recommended_build = infer_recommended_build_config(root_dir, app.kind, active_exe_opt);
+    let build_presets = infer_build_presets(root_dir, app.kind, active_exe_opt);
+    let recommended_build = build_presets
+        .iter()
+        .find(|p| p.is_default)
+        .or_else(|| build_presets.first())
+        .map(|p| p.config.clone());
     let source_version = read_source_declared_version(root_dir);
     let mut scopes = scan_source_scopes(root_dir);
     let git_info = inspect_git_source_state(root_dir, &mut scopes);
@@ -339,8 +812,8 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
     let (mut artifacts, has_debug_only, primary_exe_for_version) =
         collect_expected_artifacts(root_dir, app, tech);
 
-    // 逐项产物按各自真实依赖域判定是否过期
-    let mut any_stale = false;
+    // 逐项产物按各自真实依赖域判定是否过期；仅必选产物（!optional）决定整体是否过期
+    let mut any_required_stale = false;
     let mut stale_trigger_file: Option<String> = None;
     let mut stale_trigger_is_git = false;
 
@@ -368,19 +841,30 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
 
         if file_newer || git_newer {
             item.item.is_stale = true;
-            any_stale = true;
-            if file_newer && stale_trigger_file.is_none() {
-                stale_trigger_file = dep_file.map(ToString::to_string);
-            } else if git_newer {
-                stale_trigger_is_git = true;
+            if !item.item.optional {
+                any_required_stale = true;
+                if file_newer && stale_trigger_file.is_none() {
+                    stale_trigger_file = dep_file.map(ToString::to_string);
+                } else if git_newer {
+                    stale_trigger_is_git = true;
+                }
             }
         }
     }
 
+    let has_required = artifacts.iter().any(|a| !a.item.optional);
+    let is_required = |a: &ScopedArtifact| !has_required || !a.item.optional;
+
     let built_version = primary_exe_for_version
         .as_deref()
         .and_then(read_pe_file_version)
-        .or_else(|| app.pe_meta.file_version.clone());
+        .or_else(|| {
+            if tech == "Tauri v2 + MCP" {
+                None
+            } else {
+                app.pe_meta.file_version.clone()
+            }
+        });
 
     let version_mismatch = match (source_version.as_deref(), built_version.as_deref()) {
         (Some(src), Some(built)) => !versions_semantically_equal(src, built),
@@ -390,11 +874,12 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
     let release_exists = !artifacts.is_empty()
         && artifacts
             .iter()
+            .filter(|a| is_required(a))
             .all(|a| a.item.exists && a.item.is_release);
 
     let oldest_release_mtime = artifacts
         .iter()
-        .filter(|a| a.item.exists && a.item.is_release)
+        .filter(|a| is_required(a) && a.item.exists && a.item.is_release)
         .filter_map(|a| a.item.modified_at)
         .min();
 
@@ -403,7 +888,7 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
 
     let status = if !release_exists {
         BuildFreshnessStatus::MissingRelease
-    } else if any_stale || version_mismatch {
+    } else if any_required_stale || version_mismatch {
         BuildFreshnessStatus::Outdated
     } else {
         BuildFreshnessStatus::UpToDate
@@ -414,14 +899,20 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
         BuildFreshnessStatus::MissingRelease | BuildFreshnessStatus::Outdated
     );
 
+    let required_total = artifacts.iter().filter(|a| is_required(a)).count();
     let missing_labels: Vec<String> = artifacts
         .iter()
-        .filter(|a| !a.item.exists || !a.item.is_release)
+        .filter(|a| is_required(a) && (!a.item.exists || !a.item.is_release))
         .map(|a| a.item.label.clone())
         .collect();
+    let optional_desktop_pending = artifacts
+        .iter()
+        .any(|a| a.item.optional && (!a.item.exists || a.item.is_stale));
 
     let hint = build_freshness_hint(
         status,
+        tech == "Tauri v2 + MCP",
+        optional_desktop_pending,
         has_debug_only,
         &missing_labels,
         version_mismatch,
@@ -430,7 +921,7 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
         newest_source_file.as_deref(),
         stale_trigger_is_git,
         git_info.head_short.as_deref(),
-        artifacts.len(),
+        required_total,
     );
 
     FreshnessInfo {
@@ -453,12 +944,15 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
         git_dirty: git_info.dirty,
         artifacts: artifacts.into_iter().map(|a| a.item).collect(),
         recommended_build,
+        build_presets,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_freshness_hint(
     status: BuildFreshnessStatus,
+    is_tauri_mcp: bool,
+    optional_desktop_pending: bool,
     has_debug_only: bool,
     missing_labels: &[String],
     version_mismatch: bool,
@@ -469,42 +963,47 @@ fn build_freshness_hint(
     git_head_short: Option<&str>,
     total_artifacts: usize,
 ) -> String {
+    let action_name = if is_tauri_mcp {
+        "构建 MCP 方案"
+    } else {
+        "构建 Release"
+    };
     match status {
         BuildFreshnessStatus::NotApplicable => "普通应用，无需源码构建。".to_string(),
         BuildFreshnessStatus::MissingRelease => {
             if has_debug_only && missing_labels.len() == total_artifacts {
-                "当前仅有 Debug 产物，尚未构建 Release 版本，点击「构建 Release」即可生成。".to_string()
+                format!("当前仅有 Debug 产物，尚未构建 Release 版本，点击「{action_name}」即可生成。")
             } else if !missing_labels.is_empty() && missing_labels.len() < total_artifacts {
                 format!(
-                    "Release 产物不完整（缺少：{}），点击「构建 Release」即可一键补全。",
+                    "核心构建产物不完整（缺少：{}），点击「{action_name}」即可补全。",
                     missing_labels.join("、")
                 )
             } else if !missing_labels.is_empty() {
                 format!(
-                    "尚未构建 Release 产物（缺少：{}），点击「构建 Release」即可生成。",
+                    "尚未构建核心产物（缺少：{}），点击「{action_name}」即可生成。",
                     missing_labels.join("、")
                 )
             } else {
-                "尚未找到已编译的 Release 产物，点击「构建 Release」即可生成。".to_string()
+                format!("尚未找到已编译的核心产物，点击「{action_name}」即可生成。")
             }
         }
         BuildFreshnessStatus::Outdated => {
             if version_mismatch {
                 format!(
-                    "源码版本（v{}）与当前已构建版本（v{}）不一致，建议点击「重新构建 Release」。",
+                    "源码版本（v{}）与当前已构建版本（v{}）不一致，建议重新构建。",
                     source_version.unwrap_or("?"),
                     built_version.unwrap_or("?")
                 )
             } else if let Some(file) = newest_source_file {
-                format!("源码 {file} 在最近一次 Release 构建后有新改动，建议点击「重新构建 Release」。")
+                format!("源码 {file} 在最近一次构建后有新改动，建议点击构建更新至最新。")
             } else if stale_trigger_is_git {
                 if let Some(sha) = git_head_short {
-                    format!("最新源码提交（{sha}）晚于当前 Release 构建产物，建议点击「重新构建 Release」。")
+                    format!("最新源码提交（{sha}）晚于当前构建产物，建议点击构建更新至最新。")
                 } else {
-                    "最新源码提交晚于当前 Release 构建产物，建议点击「重新构建 Release」。".to_string()
+                    "最新源码提交晚于当前构建产物，建议点击构建更新至最新。".to_string()
                 }
             } else {
-                "源码在最近一次构建后有更新，建议点击「重新构建 Release」。".to_string()
+                "源码在最近一次构建后有更新，建议点击构建更新至最新。".to_string()
             }
         }
         BuildFreshnessStatus::UpToDate => {
@@ -515,13 +1014,19 @@ fn build_freshness_hint(
             if let Some(sha) = git_head_short {
                 tags.push(format!("HEAD {sha}"));
             }
-            if tags.is_empty() {
-                "当前 Release 构建已是最新版本，可直接启动或右侧直显。".to_string()
+            let ver_tag = if tags.is_empty() {
+                String::new()
             } else {
+                format!("（{}）", tags.join(" · "))
+            };
+            if is_tauri_mcp && optional_desktop_pending {
                 format!(
-                    "当前 Release 构建已是最新版本（{}），可直接启动或右侧直显。",
-                    tags.join(" · ")
+                    "MCP 服务与前端包已是最新{ver_tag}，可直接右侧直显；桌面 Release 为可选，需要独立窗时可下拉选择构建。"
                 )
+            } else if is_tauri_mcp {
+                format!("MCP 服务、前端包与桌面 Release 均已是最新{ver_tag}，可直接右侧直显或另开独立窗。")
+            } else {
+                format!("当前 Release 构建已是最新版本{ver_tag}，可直接启动。")
             }
         }
     }
@@ -615,7 +1120,67 @@ fn collect_expected_artifacts(
             .filter(|t| t.profile_kind == "debug")
             .collect();
 
-        // 1. 桌面 Release EXE
+        // 1. 双宿 MCP 产物检查优先排在前面（必选：决定右侧直显是否就绪）
+        let mut has_mcp_artifacts = false;
+        if let Some(mcp_cmd) = read_mcp_command_from_disk(root_dir).or_else(|| {
+            app.mcp.as_ref().map(|m| m.command.clone())
+        }) {
+            let mcp_html_expected = resolve_expected_mcp_html_bundle(root_dir);
+            let embeds_html_in_bin = build_rs_embeds_mcp_html(root_dir);
+            let mcp_exe_scope = if embeds_html_in_bin || mcp_html_expected.is_none() {
+                ArtifactScope::RustAndFrontend
+            } else {
+                ArtifactScope::RustCore
+            };
+
+            if let Some(mcp_exe_path) = resolve_mcp_binary_target(root_dir, &mcp_cmd) {
+                let exists = mcp_exe_path.is_file();
+                let is_rel = !is_debug_path(&mcp_exe_path);
+                let modified_at = if exists {
+                    file_mtime_secs(&mcp_exe_path)
+                } else {
+                    None
+                };
+                if exists && is_rel && primary_exe.is_none() {
+                    primary_exe = Some(mcp_exe_path.clone());
+                }
+                has_mcp_artifacts = true;
+                out.push(ScopedArtifact {
+                    item: ArtifactCheckItem {
+                        label: "MCP 服务".to_string(),
+                        path: normalize_path_str(&mcp_exe_path),
+                        exists,
+                        is_release: is_rel,
+                        modified_at,
+                        is_stale: !exists || !is_rel,
+                        optional: false,
+                    },
+                    scope: mcp_exe_scope,
+                });
+            }
+
+            if let Some((bundle, bundle_exists)) = mcp_html_expected {
+                has_mcp_artifacts = true;
+                out.push(ScopedArtifact {
+                    item: ArtifactCheckItem {
+                        label: "MCP 前端包".to_string(),
+                        path: normalize_path_str(&bundle),
+                        exists: bundle_exists,
+                        is_release: true,
+                        modified_at: if bundle_exists {
+                            file_mtime_secs(&bundle)
+                        } else {
+                            None
+                        },
+                        is_stale: !bundle_exists,
+                        optional: false,
+                    },
+                    scope: ArtifactScope::Frontend,
+                });
+            }
+        }
+
+        // 2. 桌面 Release EXE（双宿 Tauri+MCP 标记为 optional=true 不作强制要求，纯 Tauri 源码仍为必选）
         let desktop_hit = release_targets
             .iter()
             .find(|t| {
@@ -640,7 +1205,9 @@ fn collect_expected_artifacts(
 
         if let Some(hit) = desktop_hit {
             let p = PathBuf::from(&hit.exe_path);
-            primary_exe = Some(p.clone());
+            if !has_mcp_artifacts {
+                primary_exe = Some(p.clone());
+            }
             out.push(ScopedArtifact {
                 item: ArtifactCheckItem {
                     label: "桌面 Release".to_string(),
@@ -649,13 +1216,15 @@ fn collect_expected_artifacts(
                     is_release: true,
                     modified_at: hit.modified_at.or_else(|| file_mtime_secs(&p)),
                     is_stale: false,
+                    optional: has_mcp_artifacts,
                 },
                 scope: ArtifactScope::All,
             });
         } else {
-            if debug_targets
-                .iter()
-                .any(|t| !is_mcp_bin_stem(&t.name.to_ascii_lowercase()))
+            if !has_mcp_artifacts
+                && debug_targets
+                    .iter()
+                    .any(|t| !is_mcp_bin_stem(&t.name.to_ascii_lowercase()))
             {
                 has_debug_only = true;
             }
@@ -679,56 +1248,10 @@ fn collect_expected_artifacts(
                     is_release: true,
                     modified_at: None,
                     is_stale: true,
+                    optional: has_mcp_artifacts,
                 },
                 scope: ArtifactScope::All,
             });
-        }
-
-        // 2. 双宿 MCP 产物检查（如有 mcp_config.json）
-        if let Some(mcp_cmd) = read_mcp_command_from_disk(root_dir).or_else(|| {
-            app.mcp.as_ref().map(|m| m.command.clone())
-        }) {
-            let mcp_html_bundle = find_existing_mcp_html_bundle(root_dir);
-            let mcp_exe_scope = if mcp_html_bundle.is_some() {
-                ArtifactScope::RustCore
-            } else {
-                ArtifactScope::RustAndFrontend
-            };
-
-            if let Some(mcp_exe_path) = resolve_mcp_binary_target(root_dir, &mcp_cmd) {
-                let exists = mcp_exe_path.is_file();
-                let is_rel = !is_debug_path(&mcp_exe_path);
-                let modified_at = if exists {
-                    file_mtime_secs(&mcp_exe_path)
-                } else {
-                    None
-                };
-                out.push(ScopedArtifact {
-                    item: ArtifactCheckItem {
-                        label: "MCP 服务".to_string(),
-                        path: normalize_path_str(&mcp_exe_path),
-                        exists,
-                        is_release: is_rel,
-                        modified_at,
-                        is_stale: !exists || !is_rel,
-                    },
-                    scope: mcp_exe_scope,
-                });
-            }
-
-            if let Some(bundle) = mcp_html_bundle {
-                out.push(ScopedArtifact {
-                    item: ArtifactCheckItem {
-                        label: "MCP 前端包".to_string(),
-                        path: normalize_path_str(&bundle),
-                        exists: true,
-                        is_release: true,
-                        modified_at: file_mtime_secs(&bundle),
-                        is_stale: false,
-                    },
-                    scope: ArtifactScope::Frontend,
-                });
-            }
         }
 
         return (out, has_debug_only, primary_exe);
@@ -745,6 +1268,7 @@ fn collect_expected_artifacts(
                     is_release: true,
                     modified_at: file_mtime_secs(&bundle),
                     is_stale: false,
+                    optional: false,
                 },
                 scope: ArtifactScope::Frontend,
             });
@@ -757,6 +1281,7 @@ fn collect_expected_artifacts(
                     is_release: true,
                     modified_at: None,
                     is_stale: true,
+                    optional: false,
                 },
                 scope: ArtifactScope::Frontend,
             });
@@ -788,6 +1313,7 @@ fn collect_expected_artifacts(
                 is_release: true,
                 modified_at: file_mtime_secs(&active_exe),
                 is_stale: false,
+                optional: false,
             },
             scope: ArtifactScope::All,
         });
@@ -802,6 +1328,7 @@ fn collect_expected_artifacts(
                 is_release: true,
                 modified_at: primary.modified_at.or_else(|| file_mtime_secs(&p)),
                 is_stale: false,
+                optional: false,
             },
             scope: ArtifactScope::All,
         });
@@ -817,6 +1344,7 @@ fn collect_expected_artifacts(
                 is_release: true,
                 modified_at: None,
                 is_stale: true,
+                optional: false,
             },
             scope: ArtifactScope::All,
         });
@@ -935,6 +1463,115 @@ fn resolve_mcp_binary_target(root_dir: &Path, raw_cmd: &str) -> Option<PathBuf> 
     None
 }
 
+fn tauri_has_custom_protocol_feature(root_dir: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(root_dir.join("src-tauri/Cargo.toml")) else {
+        return false;
+    };
+    let Ok(val) = toml::from_str::<toml::Value>(raw.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    val.get("features")
+        .and_then(|f| f.get("custom-protocol"))
+        .is_some()
+}
+
+fn infer_dual_host_tauri_mcp_build_config(
+    root_dir: &Path,
+    pkg: Option<&PackageJsonMeta>,
+) -> Option<BuildConfig> {
+    if !root_dir.join("mcp_config.json").is_file() {
+        return None;
+    }
+    let mcp_bin = find_cargo_mcp_bin_name(root_dir)?;
+    if !tauri_has_custom_protocol_feature(root_dir) {
+        return None;
+    }
+
+    let mut steps: Vec<String> = Vec::new();
+    if let Some(p) = pkg {
+        if p.scripts.contains_key("build:all") {
+            steps.push("npm run build:all".to_string());
+        } else {
+            if p.scripts.contains_key("build:desktop") {
+                steps.push("npm run build:desktop".to_string());
+            } else if p.scripts.contains_key("build") {
+                steps.push("npm run build".to_string());
+            }
+            if p.scripts.contains_key("build:agy") {
+                steps.push("npm run build:agy".to_string());
+            } else if p.scripts.contains_key("build:mcp") {
+                steps.push("npm run build:mcp".to_string());
+            }
+        }
+    }
+    steps.push(format!("cargo build --release --bin {mcp_bin}"));
+    steps.push(
+        "cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol"
+            .to_string(),
+    );
+
+    let mut script = String::new();
+    for (idx, step) in steps.iter().enumerate() {
+        if idx > 0 {
+            script.push_str("; ");
+        }
+        script.push_str(step);
+        if idx + 1 < steps.len() {
+            script.push_str("; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }");
+        } else {
+            script.push_str("; exit $LASTEXITCODE");
+        }
+    }
+
+    Some(BuildConfig {
+        command: preferred_powershell_cmd().to_string(),
+        args: vec![
+            "-NoProfile".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-Command".to_string(),
+            script,
+        ],
+        working_dir: Some(normalize_path_str(root_dir)),
+    })
+}
+
+/// 纯 Tauri v2 工程（无 `scripts/build-release.ps1` 与 MCP 二进制）的前后端全栈 Release 构建链。
+fn infer_standalone_tauri_full_build_config(
+    root_dir: &Path,
+    pkg: Option<&PackageJsonMeta>,
+) -> Option<BuildConfig> {
+    if !tauri_has_custom_protocol_feature(root_dir) {
+        return None;
+    }
+    let p = pkg?;
+    let frontend_step = if p.scripts.contains_key("build:all") {
+        "npm run build:all"
+    } else if p.scripts.contains_key("build:desktop") {
+        "npm run build:desktop"
+    } else if p.scripts.contains_key("build") {
+        "npm run build"
+    } else {
+        return None;
+    };
+    let rust_step =
+        "cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol";
+    let script = format!(
+        "{frontend_step}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; {rust_step}; exit $LASTEXITCODE"
+    );
+    Some(BuildConfig {
+        command: preferred_powershell_cmd().to_string(),
+        args: vec![
+            "-NoProfile".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-Command".to_string(),
+            script,
+        ],
+        working_dir: Some(normalize_path_str(root_dir)),
+    })
+}
+
 fn find_cargo_mcp_bin_name(root_dir: &Path) -> Option<String> {
     let raw = fs::read_to_string(root_dir.join("Cargo.toml")).ok()?;
     let val: toml::Value = toml::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
@@ -950,7 +1587,7 @@ fn find_cargo_mcp_bin_name(root_dir: &Path) -> Option<String> {
     None
 }
 
-fn find_existing_mcp_html_bundle(root_dir: &Path) -> Option<PathBuf> {
+fn resolve_expected_mcp_html_bundle(root_dir: &Path) -> Option<(PathBuf, bool)> {
     let candidates = [
         root_dir.join("dist").join("agy-app.html"),
         root_dir.join("dist-mcp").join("index.html"),
@@ -958,7 +1595,32 @@ fn find_existing_mcp_html_bundle(root_dir: &Path) -> Option<PathBuf> {
         root_dir.join("dist-agy").join("app.html"),
         root_dir.join("dist-agy").join("index.html"),
     ];
-    candidates.into_iter().find(|p| p.is_file())
+    if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+        return Some((found, true));
+    }
+    if root_dir.join("vite.mcp.config.ts").is_file() {
+        return Some((root_dir.join("dist-mcp").join("index.html"), false));
+    }
+    if root_dir.join("vite.agy.config.ts").is_file() {
+        return Some((root_dir.join("dist").join("agy-app.html"), false));
+    }
+    if let Some(pkg) = read_package_json_meta(root_dir) {
+        if pkg.scripts.contains_key("build:mcp") {
+            return Some((root_dir.join("dist-mcp").join("index.html"), false));
+        }
+        if pkg.scripts.contains_key("build:agy") {
+            return Some((root_dir.join("dist").join("agy-app.html"), false));
+        }
+    }
+    None
+}
+
+fn build_rs_embeds_mcp_html(root_dir: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(root_dir.join("build.rs")) else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("dist-mcp") || lower.contains("agy-app.html")
 }
 
 fn find_existing_web_bundle(root_dir: &Path) -> Option<PathBuf> {
@@ -1136,6 +1798,24 @@ struct PackageJsonMeta {
 }
 
 impl PackageJsonMeta {
+    fn pick_mcp_ui_script(&self) -> Option<String> {
+        for key in ["build:agy", "build:mcp", "build:ui", "build:all", "build"] {
+            if self.scripts.contains_key(key) {
+                return Some(key.to_string());
+            }
+        }
+        None
+    }
+
+    fn pick_desktop_ui_script(&self) -> Option<String> {
+        for key in ["build:desktop", "build", "build:all"] {
+            if self.scripts.contains_key(key) {
+                return Some(key.to_string());
+            }
+        }
+        None
+    }
+
     fn pick_web_build_script(&self) -> Option<String> {
         let priority = [
             "build:release",
@@ -1258,6 +1938,7 @@ fn scan_source_scopes(root_dir: &Path) -> SourceScopeTimes {
     const WATCH_FILES: &[&str] = &[
         "Cargo.toml",
         "Cargo.lock",
+        "build.rs",
         "src-tauri/Cargo.toml",
         "src-tauri/tauri.conf.json",
         "src-tauri/build.rs",
@@ -1287,6 +1968,8 @@ fn scan_source_scopes(root_dir: &Path) -> SourceScopeTimes {
     const WATCH_DIRS: &[&str] = &[
         "src",
         "crates",
+        "games",
+        "shared",
         "src-tauri/src",
         "src-tauri/capabilities",
         "ui/src",
@@ -1437,6 +2120,11 @@ pub fn is_build_relevant_rel_path(rel_path: &str) -> bool {
 }
 
 fn is_frontend_rel_path(lower: &str) -> bool {
+    // build.rs 编译期嵌入 Rust 二进制的内置资产目录（如 game-platform 的 games/ 与 shared/）属于 Rust 核心域，
+    // 不应误判为 MCP 前端单文件包过期
+    if lower.starts_with("games/") || lower.starts_with("shared/") {
+        return false;
+    }
     if lower.starts_with("ui/")
         || lower.starts_with("frontend/")
         || lower.starts_with("web/")
@@ -1464,6 +2152,9 @@ fn is_rust_core_rel_path(lower: &str) -> bool {
     }
     lower == "cargo.toml"
         || lower == "cargo.lock"
+        || lower == "build.rs"
+        || lower.starts_with("games/")
+        || lower.starts_with("shared/")
         || lower.ends_with(".rs")
         || lower.ends_with("cargo.toml")
         || lower.ends_with(".wgsl")
@@ -1509,6 +2200,9 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
         &[
             "src",
             "crates",
+            "games",
+            "shared",
+            "build.rs",
             "src-tauri/src",
             "src-tauri/Cargo.toml",
             "src-tauri/tauri.conf.json",
@@ -1538,7 +2232,10 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
     );
     state.source_commit_time = git_latest_commit_time_for_paths(root_dir, &all_paths);
 
-    let rust_paths = existing_rel_paths(root_dir, &["src", "crates", "Cargo.toml", "Cargo.lock"]);
+    let rust_paths = existing_rel_paths(
+        root_dir,
+        &["src", "crates", "games", "shared", "build.rs", "Cargo.toml", "Cargo.lock"],
+    );
     state.rust_commit_time = git_latest_commit_time_for_paths(root_dir, &rust_paths);
 
     let ui_paths = existing_rel_paths(
@@ -1707,32 +2404,37 @@ mod tests {
 
         let app = make_tauri_mcp_entry(root, "./target/release/win-demo-mcp.exe");
 
-        // 1. 桌面与 MCP 均未构建 -> MissingRelease，且推荐构建指令命中 scripts/build-release.ps1
+        // 1. 桌面与 MCP 均未构建 -> MissingRelease（缺 MCP 服务），默认方案与全套方案齐全
         let info1 = check_app_freshness_full(&app);
         assert!(info1.is_source_project);
         assert_eq!(info1.project_tech, "Tauri v2 + MCP");
         assert_eq!(info1.status, BuildFreshnessStatus::MissingRelease);
         assert!(!info1.release_exists);
         assert_eq!(info1.artifacts.len(), 2);
-        assert!(info1.artifacts.iter().all(|a| !a.exists));
+        assert_eq!(info1.artifacts[0].label, "MCP 服务");
+        assert!(!info1.artifacts[0].optional);
+        assert_eq!(info1.artifacts[1].label, "桌面 Release");
+        assert!(info1.artifacts[1].optional);
         let rec = info1.recommended_build.as_ref().unwrap();
         assert!(rec.args.iter().any(|a| a.contains("scripts/build-release.ps1")));
 
-        // 2. 仅有桌面 Release，缺少 MCP 服务二进制（还原 win-software-mgr 现状）-> 仍判定 MissingRelease 并指出缺 MCP 服务
+        // 2. 仅有桌面 Release，缺少 MCP 服务二进制 -> 仍判定 MissingRelease 并指出缺 MCP 服务
         fs::create_dir_all(root.join("target/release")).unwrap();
         fs::write(root.join("target/release/win-demo.exe"), b"MZ").unwrap();
         let info2 = check_app_freshness_full(&app);
         assert_eq!(info2.status, BuildFreshnessStatus::MissingRelease);
         assert!(info2.hint.contains("MCP 服务"));
-        assert!(info2.artifacts[0].exists);
-        assert!(!info2.artifacts[1].exists);
+        assert!(!info2.artifacts[0].exists);
+        assert!(info2.artifacts[1].exists);
 
-        // 3. 补全 MCP 二进制且晚于源码 -> UpToDate
+        // 3. 仅有 MCP 服务二进制（删除桌面 Release）且晚于源码 -> 仍判定 UpToDate（桌面 Release 不作强制要求！）
+        fs::remove_file(root.join("target/release/win-demo.exe")).unwrap();
         fs::write(root.join("target/release/win-demo-mcp.exe"), b"MZ").unwrap();
         let info3 = check_app_freshness_full(&app);
         assert_eq!(info3.status, BuildFreshnessStatus::UpToDate);
         assert!(info3.release_exists);
         assert!(!info3.source_is_newer);
+        assert!(info3.hint.contains("桌面 Release 为可选"));
     }
 
     #[test]
@@ -1865,5 +2567,82 @@ mod tests {
             "expected missing MCP 服务 artifact, got {:?}",
             info.artifacts
         );
+
+        // 补齐 src-tauri/Cargo.toml custom-protocol 与 package.json build:all/build:agy 后：
+        // - 默认方案（mcp_default）仅构 MCP 前端 + MCP 服务（跳过慢速桌面壳）；
+        // - 全套方案（full_all）涵盖前端 + MCP + 桌面 Release；
+        // - 另提供 仅 MCP 前端包、MCP Debug 快编、仅桌面 Release 等下拉方案；
+        // - 自动自愈旧 tauri:build
+        fs::write(
+            root.join("src-tauri/Cargo.toml"),
+            "[package]\nname = \"ash-editor-desktop\"\nversion = \"0.2.0\"\n\n[features]\ncustom-protocol = [\"tauri/custom-protocol\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"agy-scenes","version":"0.2.0","scripts":{"build:agy":"vite build --config vite.agy.config.ts","build:desktop":"vite build --config vite.desktop.config.ts","build:all":"npm run build:desktop && npm run build:agy","tauri:build":"tauri build"}}"#,
+        )
+        .unwrap();
+        let presets = infer_build_presets(root, AppKind::TauriMcp, None);
+        let default_p = presets.iter().find(|p| p.id == "mcp_default").unwrap();
+        assert!(default_p.is_default);
+        let default_cmd = default_p.config.args.last().unwrap();
+        assert!(default_cmd.contains("npm run build:agy"));
+        assert!(default_cmd.contains("cargo build --release --bin agy-scenes-mcp"));
+        assert!(!default_cmd.contains("src-tauri/Cargo.toml"));
+
+        let full_p = presets.iter().find(|p| p.id == "full_all").unwrap();
+        let full_cmd = full_p.config.args.last().unwrap();
+        assert!(full_cmd.contains("npm run build:all"));
+        assert!(full_cmd.contains("cargo build --release --bin agy-scenes-mcp"));
+        assert!(full_cmd.contains("src-tauri/Cargo.toml --features custom-protocol"));
+
+        assert!(presets.iter().any(|p| p.id == "mcp_ui"));
+        assert!(presets.iter().any(|p| p.id == "mcp_debug"));
+        assert!(presets.iter().any(|p| p.id == "desktop_only"));
+
+        let legacy = BuildConfig {
+            command: "npm".to_string(),
+            args: vec!["run".to_string(), "tauri:build".to_string()],
+            working_dir: Some(normalize_path_str(root)),
+        };
+        assert!(should_upgrade_legacy_build_config(
+            root,
+            AppKind::TauriMcp,
+            &legacy
+        ));
+    }
+
+    #[test]
+    fn maps_embedded_games_and_shared_to_rust_core_and_infers_standalone_tauri_fullstack() {
+        assert!(!is_frontend_rel_path("games/island-jelly/src/ecosystem.js"));
+        assert!(!is_frontend_rel_path("shared/gp-sdk.js"));
+        assert!(is_rust_core_rel_path("games/island-jelly/src/ecosystem.js"));
+        assert!(is_rust_core_rel_path("shared/gp-sdk.js"));
+        assert!(is_rust_core_rel_path("build.rs"));
+
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src-tauri/src")).unwrap();
+        fs::create_dir_all(root.join("ui/src")).unwrap();
+        fs::write(
+            root.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"SoloTauri","mainBinaryName":"solo-tauri","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("src-tauri/Cargo.toml"),
+            "[package]\nname = \"solo-tauri\"\nversion = \"0.1.0\"\n\n[features]\ncustom-protocol = [\"tauri/custom-protocol\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"solo-tauri","version":"0.1.0","scripts":{"build":"vite build","tauri:build":"tauri build"}}"#,
+        )
+        .unwrap();
+        let rec = infer_recommended_build_config(root, AppKind::TauriSource, None).unwrap();
+        let cmd_str = rec.args.last().unwrap();
+        assert!(cmd_str.contains("npm run build"));
+        assert!(cmd_str.contains("src-tauri/Cargo.toml --features custom-protocol"));
     }
 }

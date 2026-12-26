@@ -7,7 +7,12 @@ import {
   type AppRuntimeSnapshot,
   type FreshnessInfo,
 } from '../types';
-import { getFreshnessBadgeMeta } from '../buildCommand';
+import {
+  getFreshnessBadgeMeta,
+  needsBuildForBatchMode,
+  type BatchBuildMode,
+  type BatchBuildProgress,
+} from '../buildCommand';
 import { useContextMenu } from './ContextMenu';
 import {
   buildAppContextMenuItems,
@@ -15,6 +20,7 @@ import {
 } from './appContextMenu';
 import {
   IconBook,
+  IconBuild,
   IconEmbed,
   IconFolder,
   IconManage,
@@ -25,6 +31,7 @@ import {
   IconSettings,
   IconStar,
   IconStarFilled,
+  IconStop,
   IconX,
 } from './Icons';
 
@@ -35,6 +42,13 @@ interface AppManagerViewProps {
   embeddedAppIds: Set<string>;
   freshnessByApp?: Record<string, FreshnessInfo>;
   buildingAppIds?: Set<string>;
+  batchMode?: BatchBuildMode;
+  batchBuild?: BatchBuildProgress;
+  onChangeBatchMode?: (mode: BatchBuildMode) => void;
+  onStartBuildAll?: (mode: BatchBuildMode) => void;
+  onCancelBuildAll?: () => void;
+  onStartBuildApp?: (appId: string) => void;
+  onCancelBuildApp?: (appId: string) => void;
   onOpenAddModal: () => void;
   onSelectIntro: (appId: string) => void;
   onOpenEmbedded: (appId: string) => void;
@@ -59,6 +73,13 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
   embeddedAppIds,
   freshnessByApp,
   buildingAppIds,
+  batchMode = 'mcp_default',
+  batchBuild,
+  onChangeBatchMode,
+  onStartBuildAll,
+  onCancelBuildAll,
+  onStartBuildApp,
+  onCancelBuildApp,
   onOpenAddModal,
   onSelectIntro,
   onOpenEmbedded,
@@ -197,6 +218,16 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
     setAddingGroup(false);
   };
 
+  const batchTargetCount = useMemo(() => {
+    let count = 0;
+    for (const app of apps) {
+      if (needsBuildForBatchMode(freshnessByApp?.[app.id], batchMode)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [apps, freshnessByApp, batchMode]);
+
   const handleRedetectAllClick = async () => {
     setRedetectingAll(true);
     try {
@@ -262,6 +293,61 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {onStartBuildAll && (
+              <div className="ap-batch-group">
+                {batchBuild?.active ? (
+                  <>
+                    <span className="ap-badge is-info ap-mono">
+                      全部构建中 {batchBuild.completed + 1}/{batchBuild.total}
+                      {batchBuild.currentAppName ? ` · ${batchBuild.currentAppName}` : ''}
+                    </span>
+                    {onCancelBuildAll && (
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-danger ap-btn-sm"
+                        onClick={onCancelBuildAll}
+                      >
+                        <IconStop size={10} />
+                        <span>取消全部</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {onChangeBatchMode && (
+                      <select
+                        className="ap-select ap-build-preset-select"
+                        aria-label="全部构建方案"
+                        value={batchMode}
+                        onChange={(e) => onChangeBatchMode(e.target.value as BatchBuildMode)}
+                        title="选择「一键全部构建到最新」使用的默认策略"
+                      >
+                        <option value="mcp_default">方案：MCP 默认</option>
+                        <option value="full_all">方案：含桌面全套</option>
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      className={`ap-btn ${batchTargetCount > 0 ? 'ap-btn-primary' : ''}`}
+                      disabled={batchTargetCount === 0}
+                      onClick={() => onStartBuildAll(batchMode)}
+                      title={
+                        batchTargetCount > 0
+                          ? `按顺序依次把 ${batchTargetCount} 个待更新工程构建到最新`
+                          : '当前所选方案下全部源码工程均已是最新'
+                      }
+                    >
+                      <IconBuild size={12} />
+                      <span>
+                        {batchTargetCount > 0
+                          ? `一键全部构建 (${batchTargetCount})`
+                          : '全部已是最新'}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             <button
               type="button"
               className="ap-btn ap-btn-accent-soft"
@@ -602,6 +688,31 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                       <IconBook size={11} />
                       <span>介绍</span>
                     </button>
+
+                    {isBuilding && onCancelBuildApp ? (
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-danger ap-btn-sm"
+                        onClick={() => onCancelBuildApp(app.id)}
+                        title="取消当前构建任务"
+                      >
+                        <IconStop size={10} />
+                        <span>取消构建</span>
+                      </button>
+                    ) : (
+                      needsBuildForBatchMode(freshness, batchMode) &&
+                      onStartBuildApp && (
+                        <button
+                          type="button"
+                          className="ap-btn ap-btn-sm"
+                          onClick={() => onStartBuildApp(app.id)}
+                          title={freshness?.hint || '按默认方案构建此工程到最新'}
+                        >
+                          <IconBuild size={11} />
+                          <span>构建</span>
+                        </button>
+                      )
+                    )}
 
                     {isMcp ? (
                       <button

@@ -94,7 +94,7 @@ pub enum BuildFreshnessStatus {
     UpToDate,
 }
 
-/// 源码工程单个 Release 产物的核验明细（如桌面 Release、MCP 服务、MCP 前端包）。
+/// 源码工程单个产物的核验明细（如桌面 Release、MCP 服务、MCP 前端包）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ArtifactCheckItem {
@@ -104,6 +104,19 @@ pub struct ArtifactCheckItem {
     pub is_release: bool,
     pub modified_at: Option<i64>,
     pub is_stale: bool,
+    /// 为 `true` 表示该产物属于可选项（如双宿 Tauri+MCP 的桌面 Release 独立窗），缺失或过期不阻断整体「最新」判定。
+    pub optional: bool,
+}
+
+/// 源码工程可选构建方案（供前端下拉选择：如 MCP 默认、仅前端、MCP Debug、全套含桌面、仅桌面等）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BuildPreset {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub is_default: bool,
+    pub config: BuildConfig,
 }
 
 /// 源码与已编译产物的版本/新鲜度综合检查结果。
@@ -129,6 +142,7 @@ pub struct FreshnessInfo {
     pub git_dirty: bool,
     pub artifacts: Vec<ArtifactCheckItem>,
     pub recommended_build: Option<BuildConfig>,
+    pub build_presets: Vec<BuildPreset>,
 }
 
 /// SEP-1865 MCP App 元数据（来自 `mcp_config.json` 与 `plugin.json`）。

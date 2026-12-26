@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  collectSelectableBuildPresets,
   formatBuildCommand,
   getFreshnessBadgeMeta,
+  needsBuildForBatchMode,
   parseBuildCommand,
+  pickDefaultPresetId,
+  resolveBatchBuildConfig,
   resolveEffectiveBuildConfig,
 } from './buildCommand';
 import type { AppEntry, FreshnessInfo } from './types';
@@ -78,12 +82,18 @@ describe('buildCommand helpers', () => {
     expect(
       getFreshnessBadgeMeta(makeFreshness({ status: 'missing_release', hasDebugOnly: false })),
     ).toEqual({
-      label: '未构建 Release',
+      label: 'MCP 未构建',
       shortLabel: '未构建',
       tone: 'is-danger',
     });
     expect(
-      getFreshnessBadgeMeta(makeFreshness({ status: 'missing_release', hasDebugOnly: true })),
+      getFreshnessBadgeMeta(
+        makeFreshness({
+          projectTech: 'Rust / Cargo',
+          status: 'missing_release',
+          hasDebugOnly: true,
+        }),
+      ),
     ).toEqual({
       label: '仅 Debug · 未构建 Release',
       shortLabel: '未构建',
@@ -99,5 +109,36 @@ describe('buildCommand helpers', () => {
     expect(
       getFreshnessBadgeMeta(makeFreshness({ status: 'not_applicable', isSourceProject: false })),
     ).toBeNull();
+  });
+
+  it('handles selectable build presets and distinguishes mcp_default vs full_all batch modes', () => {
+    const mcpCfg = {
+      command: 'powershell',
+      args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1', '-Target', 'agy,mcp'],
+      workingDir: 'D:\\Workspace\\Demo',
+    };
+    const fullCfg = {
+      command: 'powershell',
+      args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1'],
+      workingDir: 'D:\\Workspace\\Demo',
+    };
+    const fresh = makeFreshness({
+      status: 'up_to_date',
+      artifacts: [
+        { label: 'MCP 服务', path: 'mcp.exe', exists: true, isRelease: true, isStale: false, optional: false },
+        { label: '桌面 Release', path: 'app.exe', exists: false, isRelease: true, isStale: true, optional: true },
+      ],
+      buildPresets: [
+        { id: 'mcp_default', label: 'MCP 服务 + 前端（默认）', description: '仅构 MCP', isDefault: true, config: mcpCfg },
+        { id: 'full_all', label: '全套构建（前端 + MCP + 桌面 Release）', description: '全套', isDefault: false, config: fullCfg },
+      ],
+    });
+    const app = makeApp();
+    expect(pickDefaultPresetId(app, fresh)).toBe('mcp_default');
+    expect(collectSelectableBuildPresets(app, fresh)).toHaveLength(2);
+    expect(needsBuildForBatchMode(fresh, 'mcp_default')).toBe(false);
+    expect(needsBuildForBatchMode(fresh, 'full_all')).toBe(true);
+    expect(resolveBatchBuildConfig(app, fresh, 'mcp_default')).toEqual(mcpCfg);
+    expect(resolveBatchBuildConfig(app, fresh, 'full_all')).toEqual(fullCfg);
   });
 });

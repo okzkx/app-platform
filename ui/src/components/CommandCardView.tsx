@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  collectSelectableBuildPresets,
   formatBuildCommand,
   formatShortTimestamp,
   getFreshnessBadgeMeta,
   parseBuildCommand,
+  pickDefaultPresetId,
   resolveEffectiveBuildConfig,
 } from '../buildCommand';
 import type { AppPlatformTransport } from '../transport';
@@ -51,6 +53,7 @@ interface CommandCardViewProps {
   onAppUsed?: (appId: string, alsoLaunched?: boolean) => void;
   onFreshnessChanged?: (appId: string, next: FreshnessInfo) => void;
   onBuildStateChanged?: (appId: string, state: BuildJobState) => void;
+  onBuildFinished?: (appId: string, state: BuildJobState, message?: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'ok' | 'error') => void;
   onOpenMcpGuide?: () => void;
   extraRuntimeSlot?: React.ReactNode;
@@ -94,6 +97,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   onAppUsed,
   onFreshnessChanged,
   onBuildStateChanged,
+  onBuildFinished,
   onNotify,
   onOpenMcpGuide,
   extraRuntimeSlot,
@@ -106,6 +110,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   const [checkingFreshness, setCheckingFreshness] = useState(false);
   const [targets, setTargets] = useState<SourceTargetInfo[]>([]);
   const [buildJob, setBuildJob] = useState<BuildJobSnapshot | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState('');
   const [buildCmdDraft, setBuildCmdDraft] = useState('');
   const [savingBuildCmd, setSavingBuildCmd] = useState(false);
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -130,6 +135,20 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   const effectiveBuild = resolveEffectiveBuildConfig(app, freshness);
   const effectiveBuildText = formatBuildCommand(effectiveBuild);
   const recommendedBuildText = formatBuildCommand(freshness?.recommendedBuild);
+  const selectablePresets = useMemo(
+    () => collectSelectableBuildPresets(app, freshness),
+    [app, freshness],
+  );
+  const activePreset = useMemo(() => {
+    if (selectablePresets.length === 0) return null;
+    return (
+      selectablePresets.find((p) => p.id === selectedPresetId) ??
+      selectablePresets.find((p) => p.isDefault) ??
+      selectablePresets[0]
+    );
+  }, [selectablePresets, selectedPresetId]);
+  const selectedBuildConfig = activePreset?.config ?? effectiveBuild;
+  const selectedBuildText = formatBuildCommand(selectedBuildConfig);
   const isBuilding = buildJob?.state === 'running';
   const freshBadge = getFreshnessBadgeMeta(freshness, isBuilding);
 
@@ -224,6 +243,21 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app.id, app.entryPath]);
 
+  // 同步默认选中的构建方案（应用切换或新鲜度方案更新时自动对齐）
+  useEffect(() => {
+    const defId = pickDefaultPresetId(app, freshness);
+    setSelectedPresetId((cur) => {
+      if (cur && selectablePresets.some((p) => p.id === cur)) return cur;
+      return defId;
+    });
+  }, [app.id, freshness, selectablePresets, app]);
+
+  // 切换应用时强制复位默认方案
+  useEffect(() => {
+    setSelectedPresetId(pickDefaultPresetId(app, freshness));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id]);
+
   // 同步当前构建命令草稿（应用切换或配置更新后自动对齐）
   useEffect(() => {
     setBuildCmdDraft(effectiveBuildText);
@@ -288,6 +322,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                 onNotify(st.message || `「${app.name}」构建失败，请查看实时日志`, 'error');
               }
             }
+            onBuildFinished?.(app.id, st.state, st.message);
           }
         })
         .catch(() => {});
@@ -299,6 +334,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     buildJob?.state,
     transport,
     onBuildStateChanged,
+    onBuildFinished,
     onRegistryChanged,
     onFreshnessChanged,
     onNotify,
@@ -577,187 +613,228 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
           </div>
         </div>
 
-        {/* 源码工程构建与版本感知提醒条（默认「应用介绍」页直接可见，缺 Release 或有更新时一键直达构建） */}
-        {isSourceProject &&
-          (isBuilding ||
-            buildJob?.state === 'failed' ||
-            buildJob?.state === 'succeeded' ||
-            freshness?.status === 'missing_release' ||
-            freshness?.status === 'outdated') && (
-            <div
-              className={`ap-freshness-banner ${
-                isBuilding
-                  ? 'is-building'
-                  : buildJob?.state === 'failed' || freshness?.status === 'missing_release'
-                    ? 'is-missing'
-                    : freshness?.status === 'outdated'
-                      ? 'is-stale'
-                      : 'is-ok'
-              }`}
-              role="region"
-              aria-label="源码构建状态提醒"
-            >
-              <div className="ap-freshness-top">
-                <div className="ap-freshness-line">
-                  <strong className="ap-freshness-title">
-                    {isBuilding
-                      ? '正在构建 Release...'
-                      : buildJob?.state === 'failed'
-                        ? buildJob.message || 'Release 构建失败'
-                        : freshness?.status === 'missing_release'
-                          ? freshness.hasDebugOnly
+        {/* 源码工程构建与版本感知提醒条（覆盖全部源码工程；支持按需下拉切换构建方案，即使已最新也能随时切全套/仅前端/Debug 构建） */}
+        {isSourceProject && (
+          <div
+            className={`ap-freshness-banner ${
+              isBuilding
+                ? 'is-building'
+                : buildJob?.state === 'failed' || freshness?.status === 'missing_release'
+                  ? 'is-missing'
+                  : freshness?.status === 'outdated'
+                    ? 'is-stale'
+                    : buildJob?.state === 'succeeded'
+                      ? 'is-ok'
+                      : 'is-ok-compact'
+            }`}
+            role="region"
+            aria-label="源码构建状态提醒"
+          >
+            <div className="ap-freshness-top">
+              <div className="ap-freshness-line">
+                <strong className="ap-freshness-title">
+                  {isBuilding
+                    ? '正在执行构建...'
+                    : buildJob?.state === 'failed'
+                      ? buildJob.message || '构建失败'
+                      : freshness?.status === 'missing_release'
+                        ? freshness.projectTech === 'Tauri v2 + MCP'
+                          ? 'MCP 核心产物尚未构建'
+                          : freshness.hasDebugOnly
                             ? '仅有 Debug 产物 · 尚未构建 Release'
                             : '尚未构建完整 Release 产物'
-                          : freshness?.status === 'outdated'
-                            ? freshness.versionMismatch
-                              ? '源码版本号已变更 · 当前构建已过期'
+                        : freshness?.status === 'outdated'
+                          ? freshness.versionMismatch
+                            ? '源码版本号已变更 · 当前构建已过期'
+                            : freshness.projectTech === 'Tauri v2 + MCP'
+                              ? '源码有新改动 · MCP 产物待更新'
                               : '源码有新改动 · 当前不是最新 Release 构建'
-                            : 'Release 构建已完成，当前已是最新版本'}
-                  </strong>
-                  {freshness?.projectTech && (
-                    <span className="ap-pill">{freshness.projectTech}</span>
-                  )}
-                  {freshness?.sourceVersion && (
-                    <span className="ap-pill ap-mono">
-                      源码 v{freshness.sourceVersion}
-                      {freshness.versionMismatch && freshness.builtVersion
-                        ? ` ≠ 已构 v${freshness.builtVersion}`
-                        : ''}
-                    </span>
-                  )}
-                  {freshness?.gitHeadShort && (
-                    <span className="ap-pill ap-mono">
-                      HEAD {freshness.gitHeadShort}
-                      {freshness.gitDirty ? ' · 未提交' : ''}
-                    </span>
-                  )}
-                </div>
+                          : buildJob?.state === 'succeeded'
+                            ? '构建已完成，当前已是最新版本'
+                            : freshness?.projectTech === 'Tauri v2 + MCP'
+                              ? 'MCP 已是最新 · 可按需下拉切换方案构建'
+                              : '已是最新 Release · 可按需下拉切换构建方案'}
+                </strong>
+                {freshness?.projectTech && (
+                  <span className="ap-pill">{freshness.projectTech}</span>
+                )}
+                {freshness?.sourceVersion && (
+                  <span className="ap-pill ap-mono">
+                    源码 v{freshness.sourceVersion}
+                    {freshness.versionMismatch && freshness.builtVersion
+                      ? ` ≠ 已构 v${freshness.builtVersion}`
+                      : ''}
+                  </span>
+                )}
+                {freshness?.gitHeadShort && (
+                  <span className="ap-pill ap-mono">
+                    HEAD {freshness.gitHeadShort}
+                    {freshness.gitDirty ? ' · 未提交' : ''}
+                  </span>
+                )}
+              </div>
 
-                <div className="ap-freshness-actions">
-                  {isBuilding ? (
-                    <>
+              <div className="ap-freshness-actions">
+                {isBuilding ? (
+                  <>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm"
+                      onClick={() => setTab('logs')}
+                    >
+                      查看构建日志
+                    </button>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-danger ap-btn-sm"
+                      onClick={() => void handleCancelBuild()}
+                    >
+                      <IconStop size={10} />
+                      <span>取消构建</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {selectablePresets.length > 0 && (
+                      <select
+                        className="ap-select ap-build-preset-select"
+                        aria-label="选择构建方案"
+                        value={activePreset?.id ?? ''}
+                        onChange={(e) => setSelectedPresetId(e.target.value)}
+                        title={activePreset?.description || '选择本次构建要执行的方案'}
+                      >
+                        {selectablePresets.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {selectedBuildConfig && (
+                      <button
+                        type="button"
+                        className={`ap-btn ap-btn-sm ${
+                          freshness?.status === 'missing_release' ||
+                          freshness?.status === 'outdated' ||
+                          buildJob?.state === 'failed'
+                            ? 'ap-btn-primary'
+                            : 'ap-btn-accent-soft'
+                        }`}
+                        onClick={() => void handleStartBuild(selectedBuildConfig)}
+                        title={activePreset?.description || selectedBuildText}
+                      >
+                        <IconBuild size={11} />
+                        <span>
+                          {buildJob?.state === 'failed'
+                            ? '重试构建'
+                            : freshness?.status === 'missing_release'
+                              ? '执行构建'
+                              : freshness?.status === 'outdated'
+                                ? '构建更新'
+                                : '执行所选方案'}
+                        </span>
+                      </button>
+                    )}
+                    {buildJob?.state === 'failed' && (
                       <button
                         type="button"
                         className="ap-btn ap-btn-sm"
                         onClick={() => setTab('logs')}
                       >
-                        查看构建日志
+                        查看错误日志
                       </button>
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-danger ap-btn-sm"
-                        onClick={() => void handleCancelBuild()}
-                      >
-                        <IconStop size={10} />
-                        <span>取消构建</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {effectiveBuild && (
+                    )}
+                    {buildJob?.state === 'succeeded' &&
+                      isMcp &&
+                      isEmbeddedActive &&
+                      onRestartEmbedded && (
                         <button
                           type="button"
-                          className={`ap-btn ap-btn-sm ${
-                            freshness?.status === 'missing_release' ||
-                            freshness?.status === 'outdated' ||
-                            buildJob?.state === 'failed'
-                              ? 'ap-btn-primary'
-                              : ''
-                          }`}
-                          onClick={() => void handleStartBuild()}
+                          className="ap-btn ap-btn-accent-soft ap-btn-sm"
+                          onClick={onRestartEmbedded}
                         >
-                          <IconBuild size={11} />
-                          <span>
-                            {buildJob?.state === 'failed'
-                              ? '重试构建'
-                              : freshness?.status === 'missing_release'
-                                ? '一键构建 Release'
-                                : '重新构建 Release'}
-                          </span>
+                          重启右侧直显加载新版
                         </button>
                       )}
-                      {buildJob?.state === 'failed' && (
-                        <button
-                          type="button"
-                          className="ap-btn ap-btn-sm"
-                          onClick={() => setTab('logs')}
-                        >
-                          查看错误日志
-                        </button>
-                      )}
-                      {buildJob?.state === 'succeeded' &&
-                        isMcp &&
-                        isEmbeddedActive &&
-                        onRestartEmbedded && (
-                          <button
-                            type="button"
-                            className="ap-btn ap-btn-accent-soft ap-btn-sm"
-                            onClick={onRestartEmbedded}
-                          >
-                            重启右侧直显加载新版
-                          </button>
-                        )}
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-subtle ap-btn-sm"
-                        onClick={() => setTab('config')}
-                      >
-                        配置指令
-                      </button>
-                    </>
-                  )}
-                </div>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-subtle ap-btn-sm"
+                      onClick={() => setTab('config')}
+                    >
+                      配置指令
+                    </button>
+                  </>
+                )}
               </div>
+            </div>
 
-              <div className="ap-freshness-desc">
-                {isBuilding
-                  ? buildJob?.message || `正在执行：${buildJob?.commandDisplay}`
+            <div className="ap-freshness-desc">
+              {isBuilding
+                ? buildJob?.message || `正在执行：${buildJob?.commandDisplay}`
+                : activePreset?.description &&
+                    freshness?.status === 'up_to_date' &&
+                    !activePreset.isDefault
+                  ? `${activePreset.label}：${activePreset.description}`
                   : freshness?.hint}
-              </div>
+            </div>
 
-              {freshness && freshness.artifacts.length > 0 && (
-                <div className="ap-freshness-artifacts">
-                  {freshness.artifacts.map((art) => (
+            {freshness && freshness.artifacts.length > 0 && (
+              <div className="ap-freshness-artifacts">
+                {freshness.artifacts.map((art) => {
+                  const chipClass = art.optional
+                    ? art.exists && art.isRelease && !art.isStale
+                      ? 'is-ok'
+                      : 'is-optional'
+                    : !art.exists || !art.isRelease
+                      ? 'is-missing'
+                      : art.isStale
+                        ? 'is-stale'
+                        : 'is-ok';
+                  const chipText = art.optional
+                    ? !art.exists
+                      ? `${art.label}（未构建 · 可选）`
+                      : art.isStale
+                        ? `${art.label}（可更新 · 可选）`
+                        : `✓ ${art.label}`
+                    : !art.exists
+                      ? `✗ ${art.label}（未构建）`
+                      : !art.isRelease
+                        ? `! ${art.label}（非 Release）`
+                        : art.isStale
+                          ? `● ${art.label}（待更新）`
+                          : `✓ ${art.label}`;
+                  return (
                     <span
                       key={`${art.label}-${art.path}`}
-                      className={`ap-artifact-chip ${
-                        !art.exists || !art.isRelease
-                          ? 'is-missing'
-                          : art.isStale
-                            ? 'is-stale'
-                            : 'is-ok'
-                      }`}
+                      className={`ap-artifact-chip ${chipClass}`}
                       title={art.path}
                     >
-                      {!art.exists
-                        ? `✗ ${art.label}（未构建）`
-                        : !art.isRelease
-                          ? `! ${art.label}（非 Release）`
-                          : art.isStale
-                            ? `● ${art.label}（待更新）`
-                            : `✓ ${art.label}`}
+                      {chipText}
                     </span>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+              </div>
+            )}
 
-              {effectiveBuildText && (
-                <div className="ap-build-cmd-preview">
-                  <span className="ap-build-cmd-label">构建指令</span>
-                  <code className="ap-mono ap-build-cmd-code">{effectiveBuildText}</code>
-                  <button
-                    type="button"
-                    className="ap-icon-btn ap-sb-icon-btn"
-                    onClick={() => handleCopyBuildCommand(effectiveBuildText)}
-                    title="复制构建指令"
-                    aria-label="复制构建指令"
-                  >
-                    <IconCopy size={11} />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+            {selectedBuildText && (
+              <div className="ap-build-cmd-preview">
+                <span className="ap-build-cmd-label">
+                  {activePreset ? '当前方案' : '构建指令'}
+                </span>
+                <code className="ap-mono ap-build-cmd-code">{selectedBuildText}</code>
+                <button
+                  type="button"
+                  className="ap-icon-btn ap-sb-icon-btn"
+                  onClick={() => handleCopyBuildCommand(selectedBuildText)}
+                  title="复制构建指令"
+                  aria-label="复制构建指令"
+                >
+                  <IconCopy size={11} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 未接 MCP 的自有源码 Tauri 温和引导条 */}
         {app.kind === 'tauri_source' && (
@@ -980,20 +1057,30 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                         <span
                           className={`ap-badge ${
-                            !art.exists || !art.isRelease
-                              ? 'is-danger'
-                              : art.isStale
-                                ? 'is-warn'
-                                : 'is-ok'
+                            art.optional
+                              ? art.exists && art.isRelease && !art.isStale
+                                ? 'is-ok'
+                                : ''
+                              : !art.exists || !art.isRelease
+                                ? 'is-danger'
+                                : art.isStale
+                                  ? 'is-warn'
+                                  : 'is-ok'
                           }`}
                         >
-                          {!art.exists
-                            ? '缺失'
-                            : !art.isRelease
-                              ? '非 Release'
+                          {art.optional
+                            ? !art.exists
+                              ? '可选·未构'
                               : art.isStale
-                                ? '已过期'
-                                : '最新'}
+                                ? '可选·可更新'
+                                : '最新'
+                            : !art.exists
+                              ? '缺失'
+                              : !art.isRelease
+                                ? '非 Release'
+                                : art.isStale
+                                  ? '已过期'
+                                  : '最新'}
                         </span>
                         <strong style={{ fontSize: 12 }}>{art.label}</strong>
                         <span
@@ -1033,10 +1120,31 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                     htmlFor="ap-cmd-build-input"
                     style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--fg-secondary)' }}
                   >
-                    Release 构建指令（工作目录：
+                    默认构建指令（工作目录：
                     <span className="ap-mono">{app.buildConfig?.workingDir || app.rootPath}</span>）
                   </label>
-                  <div style={{ display: 'flex', gap: 5 }}>
+                  <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {selectablePresets.length > 0 && (
+                      <select
+                        className="ap-select ap-build-preset-select"
+                        aria-label="套用推荐构建方案"
+                        value=""
+                        onChange={(e) => {
+                          const picked = selectablePresets.find((p) => p.id === e.target.value);
+                          if (picked) {
+                            setSelectedPresetId(picked.id);
+                            setBuildCmdDraft(formatBuildCommand(picked.config));
+                          }
+                        }}
+                      >
+                        <option value="">套用方案模板...</option>
+                        {selectablePresets.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     {recommendedBuildText && recommendedBuildText !== buildCmdDraft.trim() && (
                       <button
                         type="button"

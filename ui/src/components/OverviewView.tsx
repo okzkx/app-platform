@@ -8,13 +8,18 @@ import {
   type RuntimeOverviewSnapshot,
   type WorkSet,
 } from '../types';
-import { getFreshnessBadgeMeta } from '../buildCommand';
+import {
+  getFreshnessBadgeMeta,
+  needsBuildForBatchMode,
+  type BatchBuildMode,
+  type BatchBuildProgress,
+} from '../buildCommand';
 import { useContextMenu } from './ContextMenu';
 import {
   buildAppContextMenuItems,
   type AppContextMenuCallbacks,
 } from './appContextMenu';
-import { IconPlay, IconPlus, IconStar, IconStarFilled, IconStop } from './Icons';
+import { IconBuild, IconPlay, IconPlus, IconStar, IconStarFilled, IconStop } from './Icons';
 
 interface OverviewViewProps {
   apps: AppEntry[];
@@ -24,6 +29,11 @@ interface OverviewViewProps {
   embeddedAppIds: Set<string>;
   freshnessByApp?: Record<string, FreshnessInfo>;
   buildingAppIds?: Set<string>;
+  batchMode?: BatchBuildMode;
+  batchBuild?: BatchBuildProgress;
+  onChangeBatchMode?: (mode: BatchBuildMode) => void;
+  onStartBuildAll?: (mode: BatchBuildMode) => void;
+  onCancelBuildAll?: () => void;
   onSelectApp: (appId: string) => void;
   onOpenEmbedded?: (appId: string) => void;
   onLaunchApp: (appId: string) => void;
@@ -47,6 +57,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   embeddedAppIds,
   freshnessByApp,
   buildingAppIds,
+  batchMode = 'mcp_default',
+  batchBuild,
+  onChangeBatchMode,
+  onStartBuildAll,
+  onCancelBuildAll,
   onSelectApp,
   onOpenEmbedded,
   onLaunchApp,
@@ -90,6 +105,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   }, [apps, runtimeByApp, embeddedAppIds, onlyRunning]);
 
   const embeddedTotal = Math.max(runtime.embeddedAppCount, embeddedAppIds.size);
+
+  const batchTargetCount = useMemo(
+    () => apps.filter((a) => needsBuildForBatchMode(freshnessByApp?.[a.id], batchMode)).length,
+    [apps, freshnessByApp, batchMode],
+  );
 
   const toggleGroup = (g: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [g]: !prev[g] }));
@@ -224,7 +244,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </section>
 
       {/* 分组工具条 */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <strong style={{ fontSize: 14 }}>应用分组总览</strong>
           <button
@@ -235,10 +255,54 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             仅看活跃/运行中
           </button>
         </div>
-        <button type="button" className="ap-btn ap-btn-sm" onClick={onOpenAddModal}>
-          <IconPlus size={11} />
-          <span>添加应用</span>
-        </button>
+        <div className="ap-batch-group">
+          {onStartBuildAll && (batchTargetCount > 0 || batchBuild?.active) && (
+            batchBuild?.active ? (
+              <>
+                <span className="ap-badge is-info ap-mono">
+                  全部构建中 {batchBuild.completed + 1}/{batchBuild.total}
+                  {batchBuild.currentAppName ? ` · ${batchBuild.currentAppName}` : ''}
+                </span>
+                {onCancelBuildAll && (
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-danger ap-btn-sm"
+                    onClick={onCancelBuildAll}
+                  >
+                    <IconStop size={10} />
+                    <span>取消全部</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {onChangeBatchMode && (
+                  <select
+                    className="ap-select ap-build-preset-select"
+                    aria-label="总览全部构建方案"
+                    value={batchMode}
+                    onChange={(e) => onChangeBatchMode(e.target.value as BatchBuildMode)}
+                  >
+                    <option value="mcp_default">MCP 默认</option>
+                    <option value="full_all">含桌面全套</option>
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="ap-btn ap-btn-primary ap-btn-sm"
+                  onClick={() => onStartBuildAll(batchMode)}
+                >
+                  <IconBuild size={11} />
+                  <span>一键全部构建 ({batchTargetCount})</span>
+                </button>
+              </>
+            )
+          )}
+          <button type="button" className="ap-btn ap-btn-sm" onClick={onOpenAddModal}>
+            <IconPlus size={11} />
+            <span>添加应用</span>
+          </button>
+        </div>
       </div>
 
       {/* 按分组折叠的浮卡网格 */}
