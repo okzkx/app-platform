@@ -173,6 +173,7 @@ export interface AppEntry {
   addedAt: number;
   lastLaunchedAt?: number | null;
   lastOpenedAt?: number | null;
+  verifiedArtifactSigs?: Record<string, string>;
 }
 
 export interface WorkSet {

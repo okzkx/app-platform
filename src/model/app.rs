@@ -221,6 +221,10 @@ pub struct AppEntry {
     pub added_at: i64,
     pub last_launched_at: Option<i64>,
     pub last_opened_at: Option<i64>,
+    /// 按产物标签记录最近一次构建成功验证时的源码状态签名（仅存于私有清册，绝不写入外部仓库），
+    /// 解决增量构建按 SHA-256 命中缓存跳过重写产物后因 git merge/checkout 刷新文件时间戳导致的误报死循环。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub verified_artifact_sigs: BTreeMap<String, String>,
 }
 
 impl Default for AppEntry {
@@ -245,6 +249,7 @@ impl Default for AppEntry {
             added_at: 0,
             last_launched_at: None,
             last_opened_at: None,
+            verified_artifact_sigs: BTreeMap::new(),
         }
     }
 }

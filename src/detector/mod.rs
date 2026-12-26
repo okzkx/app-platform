@@ -141,6 +141,7 @@ pub fn candidate_to_entry(candidate: &DetectedAppCandidate, group: Option<&str>)
         added_at: chrono::Utc::now().timestamp(),
         last_launched_at: None,
         last_opened_at: None,
+        verified_artifact_sigs: Default::default(),
     }
 }
 

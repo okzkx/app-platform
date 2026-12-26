@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::detector::source_exe::{SourceTargetInfo, discover_source_targets};
 use crate::model::{
@@ -840,13 +841,21 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
         };
 
         if file_newer || git_newer {
-            item.item.is_stale = true;
-            if !item.item.optional {
-                any_required_stale = true;
-                if file_newer && stale_trigger_file.is_none() {
-                    stale_trigger_file = dep_file.map(ToString::to_string);
-                } else if git_newer {
-                    stale_trigger_is_git = true;
+            let cur_sig =
+                compute_artifact_scope_sig(item.scope, &scopes, &git_info, source_version.as_deref());
+            let verified_fresh = app
+                .verified_artifact_sigs
+                .get(&item.item.label)
+                .is_some_and(|saved| saved == &cur_sig);
+            if !verified_fresh {
+                item.item.is_stale = true;
+                if !item.item.optional {
+                    any_required_stale = true;
+                    if file_newer && stale_trigger_file.is_none() {
+                        stale_trigger_file = dep_file.map(ToString::to_string);
+                    } else if git_newer {
+                        stale_trigger_is_git = true;
+                    }
                 }
             }
         }
@@ -946,6 +955,165 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
         recommended_build,
         build_presets,
     }
+}
+
+/// 在某次构建命令以退出码 `0` 成功后，按该构建命令实际涵盖的产物范围记录当前源码状态签名；
+/// 当仓库增量构建脚本按 SHA-256 命中缓存跳过重写产物时，避免仅因 `git merge`/`checkout` 刷新了文件 mtime 而死循环报「待更新」。
+/// 一旦后续源码文件 mtime、Git HEAD、脏文件或声明版本发生任何新变动，签名立即失配并重新触发提醒。
+pub fn record_verified_build_signatures(app: &mut AppEntry, command_display: &str) {
+    let root_dir = Path::new(&app.root_path);
+    if !root_dir.is_dir() {
+        return;
+    }
+    let Some(tech) = detect_source_project_tech(root_dir, app.kind) else {
+        return;
+    };
+    let source_version = read_source_declared_version(root_dir);
+    let mut scopes = scan_source_scopes(root_dir);
+    let git_info = inspect_git_source_state(root_dir, &mut scopes);
+    let (artifacts, _, _) = collect_expected_artifacts(root_dir, app, tech);
+    let coverage = classify_build_command_coverage(command_display);
+
+    for art in &artifacts {
+        if !art.item.exists || !art.item.is_release {
+            app.verified_artifact_sigs.remove(&art.item.label);
+            continue;
+        }
+        let covered = match art.item.label.as_str() {
+            "MCP 服务" => coverage.mcp_service,
+            "MCP 前端包" => coverage.mcp_ui,
+            "桌面 Release" => coverage.desktop,
+            "前端构建产物" => coverage.mcp_ui || coverage.generic_release,
+            _ => coverage.generic_release,
+        };
+        if covered {
+            let sig =
+                compute_artifact_scope_sig(art.scope, &scopes, &git_info, source_version.as_deref());
+            app.verified_artifact_sigs
+                .insert(art.item.label.clone(), sig);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct BuildCommandCoverage {
+    mcp_service: bool,
+    mcp_ui: bool,
+    desktop: bool,
+    generic_release: bool,
+}
+
+fn classify_build_command_coverage(command_display: &str) -> BuildCommandCoverage {
+    let low = command_display.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return BuildCommandCoverage::default();
+    }
+
+    // 显式纯 Debug 构建不得把 Release 二进制标为已验证（若前序同时跑了前端打包，仍只覆盖 MCP 前端包）
+    let has_release_flag = low.contains("--release") || low.contains("-c release") || low.contains("--config release");
+    let has_debug_only_cargo = low.contains("cargo build") && !has_release_flag && !low.contains("build-release.ps1");
+
+    let mut cov = BuildCommandCoverage::default();
+
+    if low.contains("build-release.ps1") {
+        // 解析各仓库增量构建脚本参数：-SkipTauri / -Target <...>
+        if low.contains("-skiptauri") {
+            cov.mcp_service = true;
+            cov.mcp_ui = true;
+            cov.generic_release = true;
+        } else if let Some(after_target) = low.split("-target").nth(1) {
+            // 可能存在串联多个 `-Target`（如 `-Target ui; ... -Target mcp`）
+            let has_ui = low.contains("-target ui") || low.contains("-target agy") || low.contains("agy,") || low.contains(",agy") || low.contains("ui,") || low.contains(",ui");
+            let has_mcp_ui = low.contains("-target mcp-ui") || low.contains("-target mcp-server");
+            let has_mcp = low.contains("-target mcp-server")
+                || low.contains("-target mcp")
+                || low.contains(",mcp")
+                || low.contains("mcp,");
+            let has_desktop = low.contains("-target desktop")
+                || low.contains(",desktop")
+                || low.contains("desktop,");
+            let has_all = after_target.trim_start().starts_with("all");
+
+            if has_all {
+                cov.mcp_service = true;
+                cov.mcp_ui = true;
+                cov.desktop = true;
+                cov.generic_release = true;
+            } else {
+                cov.mcp_ui = has_ui || has_mcp_ui;
+                cov.mcp_service = has_mcp;
+                cov.desktop = has_desktop;
+                cov.generic_release = has_desktop || has_mcp;
+            }
+        } else {
+            // 全量 build-release.ps1（无 -Target / -SkipTauri）
+            cov.mcp_service = true;
+            cov.mcp_ui = true;
+            cov.desktop = true;
+            cov.generic_release = true;
+        }
+        return cov;
+    }
+
+    // 前端构建指令
+    if low.contains("build:all")
+        || low.contains("build:agy")
+        || low.contains("build:mcp")
+        || low.contains("build:ui")
+        || low.contains("vite build")
+        || low.contains("npm run build")
+    {
+        cov.mcp_ui = true;
+        cov.generic_release = true;
+    }
+
+    // 桌面 Release 指令
+    if low.contains("tauri:build")
+        || low.contains("tauri build")
+        || low.contains("tauri -- build")
+        || (has_release_flag && low.contains("src-tauri/cargo.toml"))
+    {
+        cov.desktop = true;
+        cov.generic_release = true;
+    }
+
+    // MCP Release 后端指令
+    if !has_debug_only_cargo && has_release_flag {
+        if low.contains("-mcp") || low.contains("_mcp") || !low.contains("src-tauri/cargo.toml") {
+            cov.mcp_service = true;
+        }
+        cov.generic_release = true;
+    }
+
+    // Go 构建
+    if low.contains("go build") {
+        cov.generic_release = true;
+    }
+
+    cov
+}
+
+fn compute_artifact_scope_sig(
+    scope: ArtifactScope,
+    scopes: &SourceScopeTimes,
+    git_info: &GitSourceState,
+    source_version: Option<&str>,
+) -> String {
+    let (mtime, rel) = scopes.latest_for(scope);
+    let ct = match scope {
+        ArtifactScope::All | ArtifactScope::RustAndFrontend => git_info.source_commit_time,
+        ArtifactScope::RustCore => git_info.rust_commit_time,
+        ArtifactScope::Frontend => git_info.frontend_commit_time,
+    };
+    format!(
+        "v={}|h={}|ct={}|mt={}|f={}|d={}",
+        source_version.unwrap_or(""),
+        git_info.head_short.as_deref().unwrap_or(""),
+        ct.unwrap_or(0),
+        mtime.unwrap_or(0),
+        rel.unwrap_or(""),
+        git_info.dirty_digest
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2170,6 +2338,7 @@ struct GitSourceState {
     rust_commit_time: Option<i64>,
     frontend_commit_time: Option<i64>,
     dirty: bool,
+    dirty_digest: String,
 }
 
 fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> GitSourceState {
@@ -2257,7 +2426,8 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
     );
     state.frontend_commit_time = git_latest_commit_time_for_paths(root_dir, &ui_paths);
 
-    // 3. 只读扫描工作区脏改动，将未提交的源码改动直接纳入 mtime（大型仓库即使触发遍历上限也能 100% 检出）
+    // 3. 只读扫描工作区脏改动，将未提交的源码改动直接纳入 mtime 与脏摘要（大型仓库即使触发遍历上限也能 100% 检出）
+    let mut dirty_entries: Vec<String> = Vec::new();
     if let Some(status_out) =
         run_git_readonly(root_dir, &["status", "--porcelain", "--untracked-files=normal"])
     {
@@ -2277,10 +2447,28 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
             }
             state.dirty = true;
             let full = root_dir.join(rel);
-            if let Some(ts) = file_mtime_secs(&full) {
+            let md = fs::metadata(&full).ok();
+            let size = md.as_ref().map(|m| m.len()).unwrap_or(0);
+            let ts = md
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64);
+            if let Some(ts) = ts {
                 scopes.record(ts, rel);
             }
+            dirty_entries.push(format!("{}:{}:{}:{}", &line[..2], rel, size, ts.unwrap_or(0)));
         }
+    }
+    if !dirty_entries.is_empty() {
+        dirty_entries.sort();
+        let mut hasher = Sha256::new();
+        for item in &dirty_entries {
+            hasher.update(item.as_bytes());
+            hasher.update(b"\n");
+        }
+        let hash = hasher.finalize();
+        state.dirty_digest = format!("{:x}", hash)[..16].to_string();
     }
 
     state
@@ -2644,5 +2832,50 @@ mod tests {
         let cmd_str = rec.args.last().unwrap();
         assert!(cmd_str.contains("npm run build"));
         assert!(cmd_str.contains("src-tauri/Cargo.toml --features custom-protocol"));
+    }
+
+    #[test]
+    fn verified_build_signature_clears_sha256_skip_false_stale_and_invalidates_on_new_edit() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("src-tauri/src")).unwrap();
+        fs::create_dir_all(root.join("dist-mcp")).unwrap();
+        fs::create_dir_all(root.join("target/release")).unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=[\".\",\"src-tauri\"]\n").unwrap();
+        fs::write(
+            root.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"GP","mainBinaryName":"gp","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("mcp_config.json"),
+            r#"{"mcpServers":{"gp":{"command":"./target/release/gp-mcp.exe","args":[]}}}"#,
+        )
+        .unwrap();
+        // 先生成旧时间戳产物，再修改源码文件模拟 git merge 后 SHA-256 增量跳过重写
+        fs::write(root.join("target/release/gp-mcp.exe"), b"MZ").unwrap();
+        fs::write(root.join("dist-mcp/index.html"), "<html></html>").unwrap();
+        thread::sleep(Duration::from_secs(3));
+        fs::write(root.join("src/lib.rs"), "pub fn v1() {}\n").unwrap();
+
+        let mut app = make_tauri_mcp_entry(root, "./target/release/gp-mcp.exe");
+        let stale = check_app_freshness_full(&app);
+        assert_eq!(stale.status, BuildFreshnessStatus::Outdated);
+
+        // 模拟 `scripts/build-release.ps1 -Target mcp-server` 命中 SHA-256 跳过并退出 0：记录签名后立刻转为 UpToDate
+        record_verified_build_signatures(
+            &mut app,
+            "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Target mcp-server",
+        );
+        let ok = check_app_freshness_full(&app);
+        assert_eq!(ok.status, BuildFreshnessStatus::UpToDate);
+        assert!(!ok.source_is_newer);
+
+        // 后续用户再次修改源码文件 -> 签名立即失效，重新标为 Outdated
+        thread::sleep(Duration::from_secs(2));
+        fs::write(root.join("src/lib.rs"), "pub fn v2() {}\n").unwrap();
+        let stale_again = check_app_freshness_full(&app);
+        assert_eq!(stale_again.status, BuildFreshnessStatus::Outdated);
     }
 }

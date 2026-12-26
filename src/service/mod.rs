@@ -12,13 +12,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::CliOptions;
 use crate::detector::freshness::{
-    check_app_freshness_full, infer_recommended_build_config, should_upgrade_legacy_build_config,
+    check_app_freshness_full, infer_recommended_build_config, record_verified_build_signatures,
+    should_upgrade_legacy_build_config,
 };
 use crate::detector::source_exe::{SourceTargetInfo, discover_source_targets};
 use crate::detector::{candidate_to_entry, detect_path, scan_parent_directory};
 use crate::launcher::{
-    AppLauncher, BuildJobSnapshot, BuildRunner, LaunchedInstance, LogEventCallback, LogSnapshot,
-    kill_pid_tree,
+    AppLauncher, BuildJobSnapshot, BuildJobState, BuildRunner, LaunchedInstance, LogEventCallback,
+    LogSnapshot, kill_pid_tree,
 };
 use crate::mcp_host::{McpEmbeddedSessionDto, McpHostManager, McpSessionSummaryDto};
 use crate::model::{
@@ -709,6 +710,12 @@ impl AppPlatformService {
         if meta.icon_data_url.is_some() || meta.file_version.is_some() {
             entry.pe_meta = meta;
         }
+        if entry.verified_artifact_sigs.is_empty()
+            && let Ok(reg) = self.store.load_registry()
+            && let Some(existing) = reg.apps.iter().find(|a| a.id == entry.id)
+        {
+            entry.verified_artifact_sigs = existing.verified_artifact_sigs.clone();
+        }
         self.store.upsert_app(entry)?;
         self.store.load_registry()
     }
@@ -788,6 +795,7 @@ impl AppPlatformService {
         refreshed.tags = old.tags;
         refreshed.note = old.note;
         refreshed.pinned = old.pinned;
+        refreshed.verified_artifact_sigs = old.verified_artifact_sigs;
         refreshed.added_at = old.added_at;
         refreshed.last_launched_at = old.last_launched_at;
         refreshed.last_opened_at = old.last_opened_at;
@@ -1160,6 +1168,15 @@ impl AppPlatformService {
                     updated.name = preferred_name.clone();
                 }
                 updated.original_name = preferred_name;
+            }
+
+            // 若本次构建以退出码 0 成功完成，按本次执行命令涵盖的产物范围记录已验证源码状态签名，
+            // 避免增量构建脚本命中 SHA-256 跳过重写文件后仍因文件 mtime 晚于旧产物而死循环报「待更新」
+            let build_snap = self.builder.get_status(app_id);
+            if build_snap.state == BuildJobState::Succeeded
+                && !build_snap.command_display.trim().is_empty()
+            {
+                record_verified_build_signatures(&mut updated, &build_snap.command_display);
             }
         }
 
