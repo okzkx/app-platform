@@ -11,9 +11,11 @@ import {
   formatMemoryMb,
   type AppEntry,
   type AppRuntimeSnapshot,
+  type FreshnessInfo,
   type SidebarFilter,
   type SidebarSort,
 } from '../types';
+import { getFreshnessBadgeMeta } from '../buildCommand';
 import { useContextMenu } from './ContextMenu';
 import {
   buildAppContextMenuItems,
@@ -42,6 +44,8 @@ interface AppSidebarProps {
   sort: SidebarSort;
   runtimeByApp: Record<string, AppRuntimeSnapshot>;
   embeddedAppIds?: Set<string>;
+  freshnessByApp?: Record<string, FreshnessInfo>;
+  buildingAppIds?: Set<string>;
   onResizeWidth: (width: number) => void;
   onResizeCommit: (width: number) => void;
   onChangeFilter: (filter: SidebarFilter) => void;
@@ -89,6 +93,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   sort,
   runtimeByApp,
   embeddedAppIds,
+  freshnessByApp,
+  buildingAppIds,
   onResizeWidth,
   onResizeCommit,
   onChangeFilter,
@@ -366,6 +372,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               const rt = runtimeByApp[app.id];
               const isRunning = Boolean(rt && rt.instanceCount > 0);
               const isEmbedded = Boolean(rt?.mcpEmbeddedActive || embeddedAppIds?.has(app.id));
+              const freshness = freshnessByApp?.[app.id];
+              const isBuilding = Boolean(buildingAppIds?.has(app.id));
+              const freshBadge = getFreshnessBadgeMeta(freshness, isBuilding);
+              const showBuildPill = Boolean(
+                freshBadge && (isBuilding || freshness?.status === 'missing_release' || freshness?.status === 'outdated'),
+              );
               const health = isRunning ? 'running' : isEmbedded ? 'embedded' : 'idle';
               const initial = (app.name.trim()[0] || 'A').toUpperCase();
               const recentTs = getAppRecentTimestamp(app);
@@ -399,7 +411,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       if (!contextMenuCallbacks) return;
                       openContextMenu(
                         e,
-                        buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                        buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks, {
+                          freshness,
+                          isBuilding,
+                        }),
                         { ariaLabel: `${app.name} 上下文菜单` },
                       );
                     }}
@@ -526,6 +541,20 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         )}
                       </span>
                       <div className="ap-app-strip-badges">
+                        {showBuildPill && freshBadge && (
+                          <span
+                            className={`ap-pc-state-pill ${
+                              isBuilding
+                                ? 'is-info'
+                                : freshness?.status === 'missing_release'
+                                  ? 'is-missing'
+                                  : 'is-stale'
+                            }`}
+                            title={freshness?.hint || freshBadge.label}
+                          >
+                            {freshBadge.shortLabel}
+                          </span>
+                        )}
                         {isRunning && rt ? (
                           <span className="ap-pc-state-pill is-ok ap-mono">
                             <span className="ap-pc-pill-dot" />

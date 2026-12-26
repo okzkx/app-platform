@@ -165,6 +165,8 @@ pub fn run(opts: CliOptions) {
             commands::app_set_active_profile,
             commands::app_discover_targets,
             commands::app_check_freshness,
+            commands::app_check_all_freshness,
+            commands::app_refresh_after_build,
             commands::app_start_build,
             commands::app_cancel_build,
             commands::app_get_build_status,

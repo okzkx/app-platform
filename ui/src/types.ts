@@ -67,12 +67,44 @@ export interface BuildConfig {
   workingDir?: string | null;
 }
 
+export type BuildFreshnessStatus = 'not_applicable' | 'missing_release' | 'outdated' | 'up_to_date';
+
+export interface ArtifactCheckItem {
+  label: string;
+  path: string;
+  exists: boolean;
+  isRelease: boolean;
+  modifiedAt?: number | null;
+  isStale: boolean;
+}
+
 export interface FreshnessInfo {
   exeExists: boolean;
   exeModifiedAt?: number | null;
   sourceModifiedAt?: number | null;
   sourceIsNewer: boolean;
   hint: string;
+  status: BuildFreshnessStatus;
+  isSourceProject: boolean;
+  projectTech: string;
+  releaseExists: boolean;
+  hasDebugOnly: boolean;
+  sourceVersion?: string | null;
+  builtVersion?: string | null;
+  versionMismatch: boolean;
+  newestSourceFile?: string | null;
+  gitHeadShort?: string | null;
+  gitHeadTime?: number | null;
+  gitDirty: boolean;
+  artifacts: ArtifactCheckItem[];
+  recommendedBuild?: BuildConfig | null;
+}
+
+export interface BuildRefreshResult {
+  app: AppEntry;
+  registry: AppRegistryData;
+  freshness: FreshnessInfo;
+  targets: SourceTargetInfo[];
 }
 
 export interface McpMeta {

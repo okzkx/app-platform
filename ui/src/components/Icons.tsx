@@ -298,3 +298,14 @@ export const IconArrowRight: React.FC<IconProps> = ({ size = 13, className }) =>
     />
   </svg>
 );
+
+export const IconBuild: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M10.2 3.1a3.2 3.2 0 0 0-3.9 4.3L2.6 11.1a1.3 1.3 0 1 0 1.85 1.85l3.7-3.7a3.2 3.2 0 0 0 4.3-3.9L10.7 7.1 8.9 5.3l1.3-2.2Z"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

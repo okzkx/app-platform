@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatBuildCommand, parseBuildCommand, parseShellArgs } from '../buildCommand';
 import type { HostBridge } from '../host/types';
 import type { AppEntry, LaunchProfile } from '../types';
 import { IconFolder, IconX } from './Icons';
@@ -29,30 +30,6 @@ function formatEnvLines(env: Record<string, string>): string {
   return Object.entries(env)
     .map(([k, v]) => `${k}=${v}`)
     .join('\n');
-}
-
-function parseArgsText(raw: string): string[] {
-  const result: string[] = [];
-  let cur = '';
-  let quote: '"' | "'" | null = null;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (quote) {
-      if (ch === quote) quote = null;
-      else cur += ch;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (/\s/.test(ch)) {
-      if (cur.length > 0) {
-        result.push(cur);
-        cur = '';
-      }
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur.length > 0) result.push(cur);
-  return result;
 }
 
 export const EditAppModal: React.FC<EditAppModalProps> = ({
@@ -86,11 +63,7 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
   const [workingDir, setWorkingDir] = useState(initialProfile.workingDir || app.rootPath);
   const [envText, setEnvText] = useState(formatEnvLines(initialProfile.env));
   const [hideConsole, setHideConsole] = useState(initialProfile.hideConsole);
-  const [buildCmd, setBuildCmd] = useState(
-    app.buildConfig
-      ? [app.buildConfig.command, ...app.buildConfig.args].join(' ')
-      : '',
-  );
+  const [buildCmd, setBuildCmd] = useState(formatBuildCommand(app.buildConfig));
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,7 +86,7 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
       const updatedProfile: LaunchProfile = {
         ...initialProfile,
         exePath: entryPath.trim(),
-        args: parseArgsText(argsText),
+        args: parseShellArgs(argsText),
         workingDir: workingDir.trim() || null,
         env: parseEnvLines(envText),
         hideConsole,
@@ -124,15 +97,10 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
           ? app.profiles.map((p, i) => (i === existingIdx ? updatedProfile : p))
           : [...app.profiles, updatedProfile];
 
-      const parsedBuildParts = parseArgsText(buildCmd.trim());
-      const nextBuildConfig =
-        parsedBuildParts.length > 0
-          ? {
-              command: parsedBuildParts[0],
-              args: parsedBuildParts.slice(1),
-              workingDir: app.buildConfig?.workingDir ?? app.rootPath,
-            }
-          : null;
+      const nextBuildConfig = parseBuildCommand(
+        buildCmd,
+        app.buildConfig?.workingDir ?? app.rootPath,
+      );
 
       await onSaveApp({
         ...app,
@@ -299,14 +267,17 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
             />
           </div>
 
-          {(app.kind === 'source_exe' || app.kind === 'tauri_source') && (
+          {(app.kind === 'source_exe' ||
+            app.kind === 'tauri_source' ||
+            app.kind === 'tauri_mcp' ||
+            Boolean(app.buildConfig)) && (
             <div className="ap-field">
-              <label>按需构建命令（仅在你手动点击构建时触发）</label>
+              <label>Release 构建指令（仅在你手动点击构建时触发，留空则按项目类型自动推断）</label>
               <input
                 className="ap-input ap-mono"
                 value={buildCmd}
                 onChange={(e) => setBuildCmd(e.target.value)}
-                placeholder="cargo build --release"
+                placeholder="例如：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 或 npm run tauri:build"
               />
             </div>
           )}

@@ -29,6 +29,7 @@ interface EmbeddedMcpHostViewProps {
   keepaliveLimit: number;
   transport: AppPlatformTransport;
   onNotify: (msg: string, tone?: 'info' | 'ok' | 'error') => void;
+  onAppUsed?: (appId: string, alsoLaunched?: boolean) => void;
   onEmbeddedIdsChange?: (ids: string[]) => void;
   onRefreshRuntime?: () => void;
   onBackToIntro?: () => void;
@@ -53,6 +54,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
       keepaliveLimit,
       transport,
       onNotify,
+      onAppUsed,
       onEmbeddedIdsChange,
       onRefreshRuntime,
       onBackToIntro,
@@ -121,6 +123,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
               reloadNonce: (prev[app.id]?.reloadNonce ?? 0) + 1,
             },
           }));
+          onAppUsed?.(app.id, false);
           onRefreshRuntime?.();
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -139,7 +142,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
           onNotify(`加载内嵌应用「${app.name}」失败：${msg}`, 'error');
         }
       },
-      [transport, onNotify, onRefreshRuntime],
+      [transport, onNotify, onAppUsed, onRefreshRuntime],
     );
 
     const handleStopAndFree = useCallback(
@@ -282,6 +285,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
     const handleOpenStandalone = async (app: AppEntry) => {
       try {
         const inst = await transport.launchApp(app.id, null);
+        onAppUsed?.(app.id, true);
         onNotify(`已另开独立桌面窗「${app.name}」(PID ${inst.pid})`, 'ok');
         onRefreshRuntime?.();
       } catch (e) {

@@ -1,6 +1,8 @@
-# app-platform · Windows 本地应用聚合与实时管理平台
+# 应用聚合平台
 
-`app-platform` 是一款基于 **Tauri v2 + 纯 Rust 核心 + React/TypeScript** 的 Windows 本地桌面应用中枢。它把本机散落各处的**源码 EXE 工程**、遵循 **SEP-1865 MCP App 协议**的 Tauri / 插件应用，以及**普通无源码桌面软件**统一收拢到一个暖纸浮卡无边框工作台中，实现 **一键拉起、右侧直显、实时运行态可见、全生命周期进程可控**。
+> **app-platform** · 基于 **Tauri v2 + 纯 Rust 核心 + React/TypeScript** 的 Windows 本地应用聚合与实时管理工作台。
+
+`app-platform` 把本机散落各处的**源码 EXE 工程**、遵循 **SEP-1865 MCP App 协议**的 Tauri / 插件应用，以及**普通无源码桌面软件**统一收拢到一个暖纸浮卡无边框工作台中，实现 **一键拉起、右侧直显、版本新鲜度感知与一键构建、实时运行态可见、全生命周期进程可控**。
 
 ---
 

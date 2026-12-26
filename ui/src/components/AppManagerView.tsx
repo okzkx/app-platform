@@ -5,7 +5,9 @@ import {
   type AppEntry,
   type AppKind,
   type AppRuntimeSnapshot,
+  type FreshnessInfo,
 } from '../types';
+import { getFreshnessBadgeMeta } from '../buildCommand';
 import { useContextMenu } from './ContextMenu';
 import {
   buildAppContextMenuItems,
@@ -31,6 +33,8 @@ interface AppManagerViewProps {
   groups: string[];
   runtimeByApp: Record<string, AppRuntimeSnapshot>;
   embeddedAppIds: Set<string>;
+  freshnessByApp?: Record<string, FreshnessInfo>;
+  buildingAppIds?: Set<string>;
   onOpenAddModal: () => void;
   onSelectIntro: (appId: string) => void;
   onOpenEmbedded: (appId: string) => void;
@@ -53,6 +57,8 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
   groups,
   runtimeByApp,
   embeddedAppIds,
+  freshnessByApp,
+  buildingAppIds,
   onOpenAddModal,
   onSelectIntro,
   onOpenEmbedded,
@@ -488,6 +494,15 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
               const isRunning = Boolean(rt && rt.instanceCount > 0);
               const isEmbedded = Boolean(rt?.mcpEmbeddedActive || embeddedAppIds.has(app.id));
               const isMcp = app.kind === 'tauri_mcp';
+              const freshness = freshnessByApp?.[app.id];
+              const isBuilding = Boolean(buildingAppIds?.has(app.id));
+              const freshBadge = getFreshnessBadgeMeta(freshness, isBuilding);
+              const showFreshBadge = Boolean(
+                freshBadge &&
+                  (isBuilding ||
+                    freshness?.status === 'missing_release' ||
+                    freshness?.status === 'outdated'),
+              );
               const checked = selectedIds.has(app.id);
 
               return (
@@ -498,7 +513,10 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                     if (!contextMenuCallbacks) return;
                     openContextMenu(
                       e,
-                      buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                      buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks, {
+                        freshness,
+                        isBuilding,
+                      }),
                       { ariaLabel: `${app.name} 上下文菜单` },
                     );
                   }}
@@ -545,6 +563,14 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                           </span>
                         )}
                         {isEmbedded && <span className="ap-badge is-accent">直显保活中</span>}
+                        {showFreshBadge && freshBadge && (
+                          <span
+                            className={`ap-badge ${freshBadge.tone}`}
+                            title={freshness?.hint || freshBadge.label}
+                          >
+                            {freshBadge.label}
+                          </span>
+                        )}
                       </div>
                       <div className="ap-mgr-row-path ap-mono" title={app.entryPath}>
                         {app.rootPath}
