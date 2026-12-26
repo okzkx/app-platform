@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { HostBridge } from './host/types';
@@ -716,5 +716,166 @@ describe('App workbench shell', () => {
     expect(transport.savePreferences).toHaveBeenLastCalledWith(
       expect.objectContaining({ mcpDataDirMode: 'isolated_sandbox' }),
     );
+  });
+
+  it('shows source build freshness & one-click build banner directly on intro page for tauri_mcp and supports editing build command', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0, 'app_pm', 'workbench');
+    const missingMcpFreshness = {
+      exeExists: false,
+      sourceIsNewer: true,
+      hint: 'Release 产物不完整（缺少：MCP 服务），点击「构建 Release」即可一键补全。',
+      status: 'missing_release' as const,
+      isSourceProject: true,
+      projectTech: 'Tauri v2 + MCP',
+      releaseExists: false,
+      hasDebugOnly: false,
+      sourceVersion: '0.2.0',
+      builtVersion: '0.2.0',
+      versionMismatch: false,
+      gitHeadShort: 'abc1234',
+      gitDirty: false,
+      artifacts: [
+        {
+          label: '桌面 Release',
+          path: 'F:\\okzkx\\projects-mgr\\target\\release\\projects-mgr.exe',
+          exists: true,
+          isRelease: true,
+          modifiedAt: 1766500000,
+          isStale: false,
+        },
+        {
+          label: 'MCP 服务',
+          path: 'F:\\okzkx\\projects-mgr\\target\\release\\projects-mgr-mcp.exe',
+          exists: false,
+          isRelease: true,
+          modifiedAt: null,
+          isStale: true,
+        },
+      ],
+      recommendedBuild: {
+        command: 'powershell',
+        args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1'],
+        workingDir: 'F:\\okzkx\\projects-mgr',
+      },
+    };
+    const outdatedBevyFreshness = {
+      exeExists: true,
+      sourceIsNewer: true,
+      hint: '源码 src/main.rs 在最近一次 Release 构建后有新改动，建议点击「重新构建 Release」。',
+      status: 'outdated' as const,
+      isSourceProject: true,
+      projectTech: 'Rust / Cargo',
+      releaseExists: true,
+      hasDebugOnly: false,
+      versionMismatch: false,
+      newestSourceFile: 'src/main.rs',
+      gitDirty: true,
+      artifacts: [],
+      recommendedBuild: {
+        command: 'cargo',
+        args: ['build', '--release'],
+        workingDir: 'F:\\okzkx\\bevy',
+      },
+    };
+
+    vi.mocked(transport.checkAllFreshness).mockResolvedValue({
+      app_pm: missingMcpFreshness,
+      app_bevy: outdatedBevyFreshness,
+    });
+    vi.mocked(transport.checkAppFreshness).mockImplementation(async (appId: string) =>
+      appId === 'app_pm' ? missingMcpFreshness : outdatedBevyFreshness,
+    );
+
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    // 1. 默认停留在「应用介绍」页即可看到缺失 Release 提醒条、缺失产物芯片、构建指令与一键构建按钮，且侧栏显示「未构建 / 待更新」
+    await waitFor(() => {
+      expect(screen.getByText('尚未构建完整 Release 产物')).toBeInTheDocument();
+      expect(screen.getByText('✗ MCP 服务（未构建）')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /一键构建 Release/ })).toBeInTheDocument();
+      expect(screen.getByText('未构建')).toBeInTheDocument();
+      expect(screen.getByText('待更新')).toBeInTheDocument();
+    });
+
+    // 2. 右键菜单对 tauri_mcp 源码工程直接提供「构建 Release 产物」快捷入口
+    const sidebar = screen.getByLabelText('已聚合应用栏');
+    fireEvent.contextMenu(within(sidebar).getByText('Projects Mgr'), { clientX: 120, clientY: 220 });
+    expect(screen.getByRole('menuitem', { name: '构建 Release 产物' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // 3. 切到「MCP 与配置」页签可编辑并保存 Release 构建指令
+    fireEvent.click(screen.getByRole('tab', { name: 'MCP 与配置' }));
+    const buildInput = screen.getByLabelText('Release 构建指令');
+    expect(buildInput).toHaveValue(
+      'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1',
+    );
+    fireEvent.change(buildInput, { target: { value: 'npm run tauri:build' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存指令' }));
+    await waitFor(() => {
+      expect(transport.updateApp).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'app_pm',
+          buildConfig: expect.objectContaining({
+            command: 'npm',
+            args: ['run', 'tauri:build'],
+          }),
+        }),
+      );
+    });
+
+    // 4. 点击「一键构建 Release」触发构建并自动切换到实时输出日志页签
+    fireEvent.click(screen.getByRole('button', { name: /一键构建 Release/ }));
+    await waitFor(() => {
+      expect(transport.startBuild).toHaveBeenCalledWith(
+        'app_pm',
+        expect.objectContaining({ command: 'npm', args: ['run', 'tauri:build'] }),
+      );
+      expect(screen.getByLabelText('过滤日志关键词')).toBeInTheDocument();
+    });
+  });
+
+  it('reorders unpinned apps under recent sort only after real launch and not on intro click', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0, 'app_bevy', 'workbench');
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('feishu-claude-app')).toBeInTheDocument();
+    });
+
+    // 切换为「最近使用」排序
+    fireEvent.click(screen.getByRole('button', { name: /排序方式/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /最近使用/ }));
+
+    const sidebarTitles = () =>
+      Array.from(document.querySelectorAll('.ap-sidebar-list .ap-app-title')).map((el) =>
+        el.textContent?.trim(),
+      );
+
+    // 初始均未使用，按 addedAt 倒序：feishu (1300) -> pm (1200) -> bevy (1000)
+    expect(sidebarTitles()).toEqual([
+      'feishu-claude-app',
+      'Projects Mgr',
+      'bevy (ash_renderer)',
+    ]);
+
+    // 仅点击 bevy 查看介绍：顺序纹丝不动，也不触发 touchAppOpened
+    const sidebar = screen.getByLabelText('已聚合应用栏');
+    fireEvent.click(within(sidebar).getByText('bevy (ash_renderer)'));
+    await waitFor(() => {
+      expect(transport.getAppReadme).toHaveBeenCalledWith('app_bevy');
+    });
+    expect(transport.touchAppOpened).not.toHaveBeenCalled();
+    expect(sidebarTitles()).toEqual([
+      'feishu-claude-app',
+      'Projects Mgr',
+      'bevy (ash_renderer)',
+    ]);
+
+    // 真正点开「一键启动」bevy 后，bevy 立即跃升至最近使用第 1 位
+    fireEvent.click(screen.getByRole('button', { name: /一键启动/ }));
+    await waitFor(() => {
+      expect(transport.launchApp).toHaveBeenCalledWith('app_bevy', null);
+      expect(sidebarTitles()[0]).toBe('bevy (ash_renderer)');
+    });
   });
 });

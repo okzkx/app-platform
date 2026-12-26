@@ -597,7 +597,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
               role="region"
               aria-label="源码构建状态提醒"
             >
-              <div className="ap-freshness-main">
+              <div className="ap-freshness-top">
                 <div className="ap-freshness-line">
                   <strong className="ap-freshness-title">
                     {isBuilding
@@ -633,126 +633,129 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                   )}
                 </div>
 
-                <div className="ap-freshness-desc">
-                  {isBuilding
-                    ? buildJob?.message || `正在执行：${buildJob?.commandDisplay}`
-                    : freshness?.hint}
-                </div>
-
-                {freshness && freshness.artifacts.length > 0 && (
-                  <div className="ap-freshness-artifacts">
-                    {freshness.artifacts.map((art) => (
-                      <span
-                        key={`${art.label}-${art.path}`}
-                        className={`ap-artifact-chip ${
-                          !art.exists || !art.isRelease
-                            ? 'is-missing'
-                            : art.isStale
-                              ? 'is-stale'
-                              : 'is-ok'
-                        }`}
-                        title={art.path}
-                      >
-                        {!art.exists
-                          ? `✗ ${art.label}（未构建）`
-                          : !art.isRelease
-                            ? `! ${art.label}（非 Release）`
-                            : art.isStale
-                              ? `● ${art.label}（待更新）`
-                              : `✓ ${art.label}`}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {effectiveBuildText && (
-                  <div className="ap-build-cmd-preview">
-                    <span className="ap-build-cmd-label">构建指令</span>
-                    <code className="ap-mono ap-build-cmd-code">{effectiveBuildText}</code>
-                    <button
-                      type="button"
-                      className="ap-icon-btn ap-sb-icon-btn"
-                      onClick={() => handleCopyBuildCommand(effectiveBuildText)}
-                      title="复制构建指令"
-                      aria-label="复制构建指令"
-                    >
-                      <IconCopy size={11} />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="ap-freshness-actions">
-                {isBuilding ? (
-                  <>
-                    <button
-                      type="button"
-                      className="ap-btn ap-btn-sm"
-                      onClick={() => setTab('logs')}
-                    >
-                      查看构建日志
-                    </button>
-                    <button
-                      type="button"
-                      className="ap-btn ap-btn-danger ap-btn-sm"
-                      onClick={() => void handleCancelBuild()}
-                    >
-                      <IconStop size={10} />
-                      <span>取消构建</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {effectiveBuild && (
-                      <button
-                        type="button"
-                        className={`ap-btn ap-btn-sm ${
-                          freshness?.status === 'missing_release' ||
-                          freshness?.status === 'outdated' ||
-                          buildJob?.state === 'failed'
-                            ? 'ap-btn-primary'
-                            : ''
-                        }`}
-                        onClick={() => void handleStartBuild()}
-                      >
-                        <IconBuild size={11} />
-                        <span>
-                          {buildJob?.state === 'failed'
-                            ? '重试构建'
-                            : freshness?.status === 'missing_release'
-                              ? '一键构建 Release'
-                              : '重新构建 Release'}
-                        </span>
-                      </button>
-                    )}
-                    {buildJob?.state === 'failed' && (
+                <div className="ap-freshness-actions">
+                  {isBuilding ? (
+                    <>
                       <button
                         type="button"
                         className="ap-btn ap-btn-sm"
                         onClick={() => setTab('logs')}
                       >
-                        查看错误日志
+                        查看构建日志
                       </button>
-                    )}
-                    {buildJob?.state === 'succeeded' && isMcp && isEmbeddedActive && onRestartEmbedded && (
                       <button
                         type="button"
-                        className="ap-btn ap-btn-accent-soft ap-btn-sm"
-                        onClick={onRestartEmbedded}
+                        className="ap-btn ap-btn-danger ap-btn-sm"
+                        onClick={() => void handleCancelBuild()}
                       >
-                        重启右侧直显加载新版
+                        <IconStop size={10} />
+                        <span>取消构建</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="ap-btn ap-btn-subtle ap-btn-sm"
-                      onClick={() => setTab('config')}
-                    >
-                      配置指令
-                    </button>
-                  </>
-                )}
+                    </>
+                  ) : (
+                    <>
+                      {effectiveBuild && (
+                        <button
+                          type="button"
+                          className={`ap-btn ap-btn-sm ${
+                            freshness?.status === 'missing_release' ||
+                            freshness?.status === 'outdated' ||
+                            buildJob?.state === 'failed'
+                              ? 'ap-btn-primary'
+                              : ''
+                          }`}
+                          onClick={() => void handleStartBuild()}
+                        >
+                          <IconBuild size={11} />
+                          <span>
+                            {buildJob?.state === 'failed'
+                              ? '重试构建'
+                              : freshness?.status === 'missing_release'
+                                ? '一键构建 Release'
+                                : '重新构建 Release'}
+                          </span>
+                        </button>
+                      )}
+                      {buildJob?.state === 'failed' && (
+                        <button
+                          type="button"
+                          className="ap-btn ap-btn-sm"
+                          onClick={() => setTab('logs')}
+                        >
+                          查看错误日志
+                        </button>
+                      )}
+                      {buildJob?.state === 'succeeded' &&
+                        isMcp &&
+                        isEmbeddedActive &&
+                        onRestartEmbedded && (
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-accent-soft ap-btn-sm"
+                            onClick={onRestartEmbedded}
+                          >
+                            重启右侧直显加载新版
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-subtle ap-btn-sm"
+                        onClick={() => setTab('config')}
+                      >
+                        配置指令
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
+
+              <div className="ap-freshness-desc">
+                {isBuilding
+                  ? buildJob?.message || `正在执行：${buildJob?.commandDisplay}`
+                  : freshness?.hint}
+              </div>
+
+              {freshness && freshness.artifacts.length > 0 && (
+                <div className="ap-freshness-artifacts">
+                  {freshness.artifacts.map((art) => (
+                    <span
+                      key={`${art.label}-${art.path}`}
+                      className={`ap-artifact-chip ${
+                        !art.exists || !art.isRelease
+                          ? 'is-missing'
+                          : art.isStale
+                            ? 'is-stale'
+                            : 'is-ok'
+                      }`}
+                      title={art.path}
+                    >
+                      {!art.exists
+                        ? `✗ ${art.label}（未构建）`
+                        : !art.isRelease
+                          ? `! ${art.label}（非 Release）`
+                          : art.isStale
+                            ? `● ${art.label}（待更新）`
+                            : `✓ ${art.label}`}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {effectiveBuildText && (
+                <div className="ap-build-cmd-preview">
+                  <span className="ap-build-cmd-label">构建指令</span>
+                  <code className="ap-mono ap-build-cmd-code">{effectiveBuildText}</code>
+                  <button
+                    type="button"
+                    className="ap-icon-btn ap-sb-icon-btn"
+                    onClick={() => handleCopyBuildCommand(effectiveBuildText)}
+                    title="复制构建指令"
+                    aria-label="复制构建指令"
+                  >
+                    <IconCopy size={11} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

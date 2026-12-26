@@ -1589,11 +1589,17 @@
   border: 1px solid var(--border);
   background: var(--bg-canvas);
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 7px;
   font-size: 12px;
+}
+
+.ap-root .ap-freshness-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .ap-root .ap-freshness-banner.is-stale {

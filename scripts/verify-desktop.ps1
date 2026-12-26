@@ -13,7 +13,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
 
 if ([string]::IsNullOrWhiteSpace($ExePath)) {
   $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -30,6 +29,7 @@ public static class ApWinVerify {
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc fn, IntPtr lParam);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -38,6 +38,16 @@ public static class ApWinVerify {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder sb, int maxCount);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    public static void EnablePerMonitorDpiV2() {
+        try {
+            if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
+                SetProcessDPIAware();
+            }
+        } catch {
+            try { SetProcessDPIAware(); } catch {}
+        }
+    }
 
     public static IntPtr FindMainWindow(uint pid) {
         IntPtr best = IntPtr.Zero;
@@ -63,7 +73,8 @@ public static class ApWinVerify {
 }
 "@
 
-[ApWinVerify]::SetProcessDPIAware() | Out-Null
+[ApWinVerify]::EnablePerMonitorDpiV2()
+Add-Type -AssemblyName System.Drawing
 
 function Invoke-SinglePerspective(
   [string]$Tag,
@@ -104,22 +115,24 @@ function Invoke-SinglePerspective(
 
   if ($SeedSamples) {
     $apps = @()
-    if (Test-Path -LiteralPath 'F:\okzkx\bevy\target\release\ash_renderer.exe') {
+    $bevyRoot = @('D:\Workspace\GithubSelf\bevy', 'F:\okzkx\bevy') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'target\release\ash_renderer.exe') } | Select-Object -First 1
+    if ($bevyRoot) {
+      $bevyExe = Join-Path $bevyRoot 'target\release\ash_renderer.exe'
       $apps += [ordered]@{
         id = 'app_demo_bevy'
         name = 'bevy (ash_renderer)'
         originalName = 'bevy (ash_renderer)'
         kind = 'source_exe'
-        rootPath = 'F:\okzkx\bevy'
-        entryPath = 'F:\okzkx\bevy\target\release\ash_renderer.exe'
-        candidateExes = @('F:\okzkx\bevy\target\release\ash_renderer.exe')
+        rootPath = $bevyRoot
+        entryPath = $bevyExe
+        candidateExes = @($bevyExe)
         profiles = @(
           [ordered]@{
             id = 'default'
             name = 'Release 默认'
-            exePath = 'F:\okzkx\bevy\target\release\ash_renderer.exe'
+            exePath = $bevyExe
             args = @()
-            workingDir = 'F:\okzkx\bevy'
+            workingDir = $bevyRoot
             env = @{}
             hideConsole = $false
           }
@@ -163,20 +176,77 @@ function Invoke-SinglePerspective(
         addedAt = 1766500010
       }
     }
-    if (Test-Path -LiteralPath 'F:\okzkx\agy-art-studio\mcp_config.json') {
+    $scenesRoot = @('D:\Workspace\GithubSelf\agy-scenes', 'F:\okzkx\agy-scenes') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mcp_config.json') } | Select-Object -First 1
+    if ($scenesRoot) {
+      $apps += [ordered]@{
+        id = 'app_demo_scenes'
+        name = 'agy-scenes'
+        originalName = 'agy-scenes'
+        kind = 'tauri_mcp'
+        rootPath = $scenesRoot
+        entryPath = $scenesRoot
+        candidateExes = @()
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = (Join-Path $scenesRoot 'mcp_config.json')
+          serverName = 'agy-scenes'
+          pluginRoot = $scenesRoot
+          pluginId = 'agy-scenes'
+          command = 'node'
+          args = @('${PLUGIN_ROOT}/scripts/launch-mcp.mjs', '--data_dir=${PLUGIN_DATA}')
+        }
+        peMeta = @{}
+        group = '源码工程'
+        tags = @('Tauri', 'MCP')
+        note = '尚未构建 Release 的 Tauri+MCP 双宿源码样板'
+        pinned = $false
+        addedAt = 1766500014
+      }
+    }
+    $winAtlasRoot = @('D:\Workspace\GithubSelf\win-software-mgr', 'F:\okzkx\win-software-mgr') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mcp_config.json') } | Select-Object -First 1
+    if ($winAtlasRoot) {
+      $winAtlasExe = Join-Path $winAtlasRoot 'target\release\win-software-mgr.exe'
+      $apps += [ordered]@{
+        id = 'app_demo_winatlas'
+        name = 'WinAtlas · 视界清册'
+        originalName = 'WinAtlas · 视界清册'
+        kind = 'tauri_mcp'
+        rootPath = $winAtlasRoot
+        entryPath = $winAtlasRoot
+        candidateExes = @(if (Test-Path -LiteralPath $winAtlasExe) { $winAtlasExe })
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = (Join-Path $winAtlasRoot 'mcp_config.json')
+          serverName = 'winatlas'
+          pluginRoot = $winAtlasRoot
+          pluginId = 'win-software-mgr'
+          command = './target/release/win-software-mgr-mcp.exe'
+          args = @('--mcp', '--plugin-root=${PLUGIN_ROOT}', '--data_dir=${PLUGIN_DATA}')
+          standaloneExe = $(if (Test-Path -LiteralPath $winAtlasExe) { $winAtlasExe } else { $null })
+        }
+        peMeta = @{}
+        group = '效率插件'
+        tags = @('Tauri', 'MCP')
+        note = '缺 MCP Release 二进制的双宿 Tauri 样板'
+        pinned = $false
+        addedAt = 1766500016
+      }
+    }
+    $artRoot = @('D:\Workspace\GithubSelf\agy-art-studio', 'F:\okzkx\agy-art-studio') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mcp_config.json') } | Select-Object -First 1
+    if ($artRoot) {
       $apps += [ordered]@{
         id = 'app_demo_art'
         name = 'agy-art-studio'
         originalName = 'agy-art-studio'
         kind = 'tauri_mcp'
-        rootPath = 'F:\okzkx\agy-art-studio'
-        entryPath = 'F:\okzkx\agy-art-studio'
+        rootPath = $artRoot
+        entryPath = $artRoot
         candidateExes = @()
         profiles = @()
         mcp = [ordered]@{
-          configPath = 'F:\okzkx\agy-art-studio\mcp_config.json'
+          configPath = (Join-Path $artRoot 'mcp_config.json')
           serverName = 'agy-art-studio'
-          pluginRoot = 'F:\okzkx\agy-art-studio'
+          pluginRoot = $artRoot
           pluginId = 'agy-art-studio'
           command = 'node'
           args = @('${PLUGIN_ROOT}/server/index.mjs', '--data_dir=${PLUGIN_DATA}')
@@ -189,24 +259,26 @@ function Invoke-SinglePerspective(
         addedAt = 1766500018
       }
     }
-    if (Test-Path -LiteralPath 'F:\okzkx\projects-mgr\mcp_config.json') {
+    $pmRoot = @('D:\Workspace\GithubSelf\projects-mgr', 'F:\okzkx\projects-mgr') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mcp_config.json') } | Select-Object -First 1
+    if ($pmRoot) {
+      $pmExe = Join-Path $pmRoot 'target\release\projects-mgr.exe'
       $apps += [ordered]@{
         id = 'app_demo_pm'
         name = 'Projects Mgr'
         originalName = 'Projects Mgr'
         kind = 'tauri_mcp'
-        rootPath = 'F:\okzkx\projects-mgr'
-        entryPath = 'F:\okzkx\projects-mgr'
-        candidateExes = @('F:\okzkx\projects-mgr\target\release\projects-mgr.exe')
+        rootPath = $pmRoot
+        entryPath = $pmRoot
+        candidateExes = @(if (Test-Path -LiteralPath $pmExe) { $pmExe })
         profiles = @()
         mcp = [ordered]@{
-          configPath = 'F:\okzkx\projects-mgr\mcp_config.json'
+          configPath = (Join-Path $pmRoot 'mcp_config.json')
           serverName = 'projects-mgr'
-          pluginRoot = 'F:\okzkx\projects-mgr'
+          pluginRoot = $pmRoot
           pluginId = 'projects-mgr'
           command = './target/release/projects-mgr-mcp.exe'
           args = @('--mcp', '--plugin-root=${PLUGIN_ROOT}', '--data_dir=${PLUGIN_DATA}')
-          standaloneExe = 'F:\okzkx\projects-mgr\target\release\projects-mgr.exe'
+          standaloneExe = $(if (Test-Path -LiteralPath $pmExe) { $pmExe } else { $null })
         }
         peMeta = @{}
         group = '效率插件'
@@ -215,6 +287,64 @@ function Invoke-SinglePerspective(
         pinned = $true
         addedAt = 1766500020
         lastOpenedAt = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 15)
+      }
+    }
+    $gpRoot = @('D:\Workspace\GithubSelf\game-platform', 'F:\okzkx\game-platform') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mcp_config.json') } | Select-Object -First 1
+    if ($gpRoot) {
+      $gpExe = Join-Path $gpRoot 'target\release\game-platform.exe'
+      $apps += [ordered]@{
+        id = 'app_demo_gp'
+        name = 'game-platform'
+        originalName = 'game-platform'
+        kind = 'tauri_mcp'
+        rootPath = $gpRoot
+        entryPath = $gpRoot
+        candidateExes = @(if (Test-Path -LiteralPath $gpExe) { $gpExe })
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = (Join-Path $gpRoot 'mcp_config.json')
+          serverName = 'game-platform'
+          pluginRoot = $gpRoot
+          pluginId = 'game-platform'
+          command = './target/release/game-platform-mcp.exe'
+          args = @('--plugin-root=${PLUGIN_ROOT}', '--data-dir=${PLUGIN_DATA}')
+          standaloneExe = $(if (Test-Path -LiteralPath $gpExe) { $gpExe } else { $null })
+        }
+        peMeta = @{}
+        group = '效率插件'
+        tags = @('MCP', 'Three.js')
+        note = '桌面端 Three.js 3D 小游戏聚合平台'
+        pinned = $false
+        addedAt = 1766500022
+      }
+    }
+    $rcRoot = @('D:\Workspace\GithubSelf\render-cat', 'F:\okzkx\render-cat') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mcp_config.json') } | Select-Object -First 1
+    if ($rcRoot) {
+      $rcExe = Join-Path $rcRoot 'target\release\render-cat.exe'
+      $apps += [ordered]@{
+        id = 'app_demo_rc'
+        name = 'render-cat'
+        originalName = 'render-cat'
+        kind = 'tauri_mcp'
+        rootPath = $rcRoot
+        entryPath = $rcRoot
+        candidateExes = @(if (Test-Path -LiteralPath $rcExe) { $rcExe })
+        profiles = @()
+        mcp = [ordered]@{
+          configPath = (Join-Path $rcRoot 'mcp_config.json')
+          serverName = 'render-cat'
+          pluginRoot = $rcRoot
+          pluginId = 'render-cat'
+          command = './target/release/render-cat-mcp.exe'
+          args = @('--mcp', '--plugin-root=${PLUGIN_ROOT}', '--data_dir=${PLUGIN_DATA}')
+          standaloneExe = $(if (Test-Path -LiteralPath $rcExe) { $rcExe } else { $null })
+        }
+        peMeta = @{}
+        group = '效率插件'
+        tags = @('MCP', 'GPU')
+        note = 'GPU 截帧分析与 AI 渲染调试工作台'
+        pinned = $false
+        addedAt = 1766500024
       }
     }
     if (Test-Path -LiteralPath 'F:\Pook\dsh_dashboard\mcp_config.json') {

@@ -937,7 +937,7 @@ fn resolve_mcp_binary_target(root_dir: &Path, raw_cmd: &str) -> Option<PathBuf> 
 
 fn find_cargo_mcp_bin_name(root_dir: &Path) -> Option<String> {
     let raw = fs::read_to_string(root_dir.join("Cargo.toml")).ok()?;
-    let val = raw.parse::<toml::Value>().ok()?;
+    let val: toml::Value = toml::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
     if let Some(bins) = val.get("bin").and_then(|b| b.as_array()) {
         for bin in bins {
             if let Some(name) = bin.get("name").and_then(|n| n.as_str())
@@ -1031,7 +1031,7 @@ fn read_tauri_conf_details(dir: &Path) -> TauriConfDetails {
 
 fn first_tauri_cargo_bin_name(root_dir: &Path) -> Option<String> {
     let raw = fs::read_to_string(root_dir.join("src-tauri/Cargo.toml")).ok()?;
-    let val = raw.parse::<toml::Value>().ok()?;
+    let val: toml::Value = toml::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
     if let Some(bins) = val.get("bin").and_then(|b| b.as_array()) {
         for b in bins {
             if let Some(name) = b.get("name").and_then(|n| n.as_str()) {
@@ -1076,7 +1076,7 @@ fn read_source_declared_version(root_dir: &Path) -> Option<String> {
         root_dir.join("Cargo.toml"),
     ] {
         if let Ok(raw) = fs::read_to_string(&toml_path)
-            && let Ok(val) = raw.parse::<toml::Value>()
+            && let Ok(val) = toml::from_str::<toml::Value>(raw.trim_start_matches('\u{feff}'))
             && let Some(ver) = val
                 .get("package")
                 .and_then(|p| p.get("version"))
@@ -1208,7 +1208,7 @@ fn collect_cargo_bin_names(dir: &Path) -> HashSet<String> {
     let Ok(raw) = fs::read_to_string(dir.join("Cargo.toml")) else {
         return names;
     };
-    let Ok(val) = raw.parse::<toml::Value>() else {
+    let Ok(val) = toml::from_str::<toml::Value>(raw.trim_start_matches('\u{feff}')) else {
         return names;
     };
     let mut extract = |v: &toml::Value| {
@@ -1242,7 +1242,8 @@ fn collect_cargo_bin_names(dir: &Path) -> HashSet<String> {
                 continue;
             }
             if let Ok(sub_raw) = fs::read_to_string(dir.join(rel).join("Cargo.toml"))
-                && let Ok(sub_val) = sub_raw.parse::<toml::Value>()
+                && let Ok(sub_val) =
+                    toml::from_str::<toml::Value>(sub_raw.trim_start_matches('\u{feff}'))
             {
                 extract(&sub_val);
             }
@@ -1831,5 +1832,38 @@ mod tests {
         assert!(versions_semantically_equal("0.1.0", "0.1.0.0"));
         assert!(versions_semantically_equal("v0.2.0-dev", "0.2.0.0"));
         assert!(!versions_semantically_equal("0.2.0", "0.1.0.0"));
+    }
+
+    #[test]
+    fn detects_node_launched_cargo_mcp_bin_missing_in_tauri_workspace() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src-tauri/src")).unwrap();
+        fs::create_dir_all(root.join("dist")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\".\", \"src-tauri\"]\nresolver = \"2\"\n\n[package]\nname = \"agy-scenes\"\nversion = \"0.2.0\"\n\n[[bin]]\nname = \"agy-scenes-mcp\"\npath = \"src/bin/agy_scenes_mcp.rs\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"Ash Editor","mainBinaryName":"ash-editor","version":"0.2.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("mcp_config.json"),
+            r#"{"mcpServers":{"agy-scenes":{"command":"node","args":["${PLUGIN_ROOT}/scripts/launch-mcp.mjs"]}}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("dist/agy-app.html"), "<html></html>").unwrap();
+
+        let app = make_tauri_mcp_entry(root, "node");
+        let info = check_app_freshness_full(&app);
+        assert_eq!(info.status, BuildFreshnessStatus::MissingRelease);
+        assert!(
+            info.artifacts.iter().any(|a| a.label == "MCP 服务" && !a.exists),
+            "expected missing MCP 服务 artifact, got {:?}",
+            info.artifacts
+        );
     }
 }

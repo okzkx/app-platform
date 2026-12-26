@@ -462,7 +462,7 @@ fn collect_cargo_bin_hints(dir: &Path) -> HashSet<String> {
     let Ok(raw) = fs::read_to_string(&root_toml) else {
         return hints;
     };
-    let Ok(val) = raw.parse::<toml::Value>() else {
+    let Ok(val) = toml::from_str::<toml::Value>(raw.trim_start_matches('\u{feff}')) else {
         return hints;
     };
 
@@ -484,7 +484,9 @@ fn collect_cargo_bin_hints(dir: &Path) -> HashSet<String> {
                         for e in entries.flatten() {
                             let sub_toml = e.path().join("Cargo.toml");
                             if let Ok(sub_raw) = fs::read_to_string(sub_toml)
-                                && let Ok(sub_val) = sub_raw.parse::<toml::Value>()
+                                && let Ok(sub_val) = toml::from_str::<toml::Value>(
+                                    sub_raw.trim_start_matches('\u{feff}'),
+                                )
                             {
                                 extract_cargo_manifest_names(&sub_val, &mut hints);
                             }
@@ -495,7 +497,8 @@ fn collect_cargo_bin_hints(dir: &Path) -> HashSet<String> {
             }
             let sub_toml = dir.join(rel).join("Cargo.toml");
             if let Ok(sub_raw) = fs::read_to_string(sub_toml)
-                && let Ok(sub_val) = sub_raw.parse::<toml::Value>()
+                && let Ok(sub_val) =
+                    toml::from_str::<toml::Value>(sub_raw.trim_start_matches('\u{feff}'))
             {
                 extract_cargo_manifest_names(&sub_val, &mut hints);
             }
