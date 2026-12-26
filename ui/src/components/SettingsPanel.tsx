@@ -396,7 +396,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     value={prefs.sidebarSort}
                     onChange={(e) => onUpdatePrefs({ sidebarSort: e.target.value as SidebarSort })}
                   >
-                    <option value="recent">最近使用（收藏置顶优先 + 最近打开/启动倒序）</option>
+                    <option value="recent">最近使用（收藏置顶优先 · 仅真实启动/直显/唤出计入）</option>
                     <option value="running_first">运行优先（收藏置顶优先 + 运行中排最前）</option>
                     <option value="default">默认顺序（收藏置顶优先 + 添加顺序）</option>
                     <option value="name_asc">名称 A-Z（收藏置顶优先）</option>

@@ -154,7 +154,7 @@ impl RegistryStore {
         Ok(cloned)
     }
 
-    /// 刷新指定应用的最近使用时间（点击进入、启动或右侧直显时调用，驱动「最近使用」排序）。
+    /// 刷新指定应用的真实最近使用时间（仅在启动、唤出或右侧直显/重入时调用，单纯查看介绍不刷新）。
     pub fn touch_app_opened(&self, app_id: &str) -> Result<AppRegistryData> {
         let mut data = self.load_registry()?;
         let found = data

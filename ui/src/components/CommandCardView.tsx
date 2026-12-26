@@ -33,6 +33,7 @@ interface CommandCardViewProps {
   onEditApp: () => void;
   onRedetect: () => void;
   onRegistryChanged: (next: import('../types').AppRegistryData) => void;
+  onAppUsed?: (appId: string, alsoLaunched?: boolean) => void;
   onNotify: (msg: string, tone?: 'info' | 'ok' | 'error') => void;
   onOpenMcpGuide?: () => void;
   extraRuntimeSlot?: React.ReactNode;
@@ -70,6 +71,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   onEditApp,
   onRedetect,
   onRegistryChanged,
+  onAppUsed,
   onNotify,
   onOpenMcpGuide,
   extraRuntimeSlot,
@@ -185,6 +187,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     setLaunching(true);
     try {
       const inst = await transport.launchApp(app.id, profileId ?? null);
+      onAppUsed?.(app.id, true);
       onNotify(
         isMcp
           ? `已另开独立桌面窗「${app.name}」(PID ${inst.pid})`

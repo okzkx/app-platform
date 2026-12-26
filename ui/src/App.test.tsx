@@ -636,7 +636,7 @@ describe('App workbench shell', () => {
     expect(screen.queryByText('feishu-claude-app')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /全部/ }));
 
-    // 3. 切换显式排序胶囊为「最近使用」，点击应用后实时触发 touchAppOpened 并展示相对时间
+    // 3. 切换显式排序胶囊为「最近使用」，仅点击应用查看介绍绝不计入最近使用
     fireEvent.click(screen.getByRole('button', { name: /排序方式/ }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: /最近使用/ }));
     expect(transport.savePreferences).toHaveBeenLastCalledWith(
@@ -645,8 +645,36 @@ describe('App workbench shell', () => {
 
     fireEvent.click(screen.getByText('feishu-claude-app'));
     await waitFor(() => {
-      expect(transport.touchAppOpened).toHaveBeenCalledWith('app_feishu');
+      expect(transport.getAppReadme).toHaveBeenCalledWith('app_feishu');
+    });
+    expect(transport.touchAppOpened).not.toHaveBeenCalled();
+    expect(screen.queryByText(/刚刚/)).not.toBeInTheDocument();
+
+    // 真正点开「一键启动」后才实时记录最近使用时间并展示相对时间
+    fireEvent.click(screen.getByRole('button', { name: /一键启动/ }));
+    await waitFor(() => {
+      expect(transport.launchApp).toHaveBeenCalledWith('app_feishu', null);
       expect(screen.getAllByText(/刚刚/).length).toBeGreaterThan(0);
+    });
+
+    // 点选 MCP 应用看介绍也不计入，点「右侧直显」才计入；返介绍后再重入已保活直显则持久落盘 touchAppOpened
+    fireEvent.click(screen.getByText('Projects Mgr'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '右侧直显' })).toBeInTheDocument();
+    });
+    expect(transport.touchAppOpened).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '右侧直显' }));
+    await waitFor(() => {
+      expect(transport.mcpEnsureStarted).toHaveBeenCalledWith('app_pm');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用介绍' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '进入右侧直显' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '进入右侧直显' }));
+    await waitFor(() => {
+      expect(transport.touchAppOpened).toHaveBeenCalledWith('app_pm');
     });
 
     // 4. 打开设置面板「性能与内嵌」切换 MCP 数据目录策略为沙箱隔离并持久化

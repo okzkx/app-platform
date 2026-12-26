@@ -440,23 +440,45 @@ export const App: React.FC<AppProps> = ({
     }));
   }, []);
 
+  const recordAppsUsedLocal = useCallback((launchedIds: string[], openedIds: string[]) => {
+    if (launchedIds.length === 0 && openedIds.length === 0) return;
+    const launchedSet = new Set(launchedIds);
+    const openedSet = new Set(openedIds);
+    const now = Math.floor(Date.now() / 1000);
+    setRegistry((prev) => ({
+      ...prev,
+      apps: prev.apps.map((a) => {
+        if (launchedSet.has(a.id)) {
+          return { ...a, lastLaunchedAt: now, lastOpenedAt: now };
+        }
+        if (openedSet.has(a.id)) {
+          return { ...a, lastOpenedAt: now };
+        }
+        return a;
+      }),
+    }));
+  }, []);
+
+  /** 仅切换查看应用介绍 / 配置 / 日志，不计入「最近使用」排序 */
   const handleSelectAppIntro = useCallback(
     (appId: string) => {
       setActiveEmbeddedAppId(null);
       updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
-      recordAppUsageLocal(appId, false);
-      void transport.touchAppOpened(appId).catch(() => {});
     },
-    [updatePrefs, recordAppUsageLocal, transport],
+    [updatePrefs],
   );
 
+  /** 真正点开或重入右侧 MCP 直显画布：首次由 mcpEnsureStarted 成功后记录，重入已保活画布时即时补写落盘 */
   const handleOpenEmbedded = useCallback(
     (appId: string) => {
       updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
       setActiveEmbeddedAppId(appId);
-      recordAppUsageLocal(appId, false);
+      if (embeddedAppIdSet.has(appId)) {
+        recordAppUsageLocal(appId, false);
+        void transport.touchAppOpened(appId).catch(() => {});
+      }
     },
-    [updatePrefs, recordAppUsageLocal],
+    [updatePrefs, embeddedAppIdSet, recordAppUsageLocal, transport],
   );
 
   const handleBackToIntro = useCallback(() => {
@@ -569,7 +591,9 @@ export const App: React.FC<AppProps> = ({
   const handleFocusApp = async (appId: string) => {
     try {
       const res = await transport.focusAppWindow(appId);
-      recordAppUsageLocal(appId, false);
+      if (res.ok) {
+        recordAppUsageLocal(appId, res.action === 'focus_relaunch');
+      }
       showToast(res.message, res.ok ? 'ok' : 'info');
       void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
     } catch (e) {
@@ -600,6 +624,9 @@ export const App: React.FC<AppProps> = ({
   const handleRestartApp = async (appId: string) => {
     try {
       const res = await transport.restartApp(appId, null);
+      if (res.ok) {
+        recordAppUsageLocal(appId, true);
+      }
       showToast(res.message, res.ok ? 'ok' : 'info');
       void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
     } catch (e) {
@@ -634,6 +661,7 @@ export const App: React.FC<AppProps> = ({
     setBusyWorkSetId(workSetId);
     try {
       const res = await transport.launchWorkSet(workSetId);
+      recordAppsUsedLocal(res.launchedIds, res.embeddedReadyIds);
       showToast(res.message, res.errors.length > 0 ? 'info' : 'ok');
       refreshRuntimeSafe();
     } catch (e) {
@@ -981,6 +1009,7 @@ export const App: React.FC<AppProps> = ({
                   keepaliveLimit={prefs.mcpKeepaliveLimit}
                   transport={transport}
                   onNotify={showToast}
+                  onAppUsed={recordAppUsageLocal}
                   onEmbeddedIdsChange={setEmbeddedAppIds}
                   onRefreshRuntime={refreshRuntimeSafe}
                   onBackToIntro={handleBackToIntro}
@@ -1038,6 +1067,7 @@ export const App: React.FC<AppProps> = ({
                     onEditApp={() => setEditingApp(activeApp)}
                     onRedetect={() => void handleRedetect(activeApp.id)}
                     onRegistryChanged={setRegistry}
+                    onAppUsed={recordAppUsageLocal}
                     onNotify={showToast}
                     onOpenMcpGuide={() => setMcpGuideOpen(true)}
                     extraRuntimeSlot={

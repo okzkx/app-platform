@@ -669,7 +669,7 @@ impl AppPlatformService {
         self.store.load_registry()
     }
 
-    /// 刷新应用的最近使用时间并返回最新清册，驱动侧栏「最近使用」排序实时同步。
+    /// 刷新应用的真实最近使用时间并返回最新清册（仅由启动、唤出或右侧直显调用，不含纯查看介绍）。
     pub fn touch_app_opened(&self, app_id: &str) -> Result<AppRegistryData> {
         self.store.touch_app_opened(app_id)
     }
