@@ -1,7 +1,7 @@
 /** app-platform 前后端统一强类型模型（与纯 Rust `src/model/` 严格对齐） */
 
 export type AppKind = 'source_exe' | 'tauri_mcp' | 'tauri_source' | 'desktop_exe';
-export type ThemeId = 'light' | 'dark' | 'warm_beige';
+export type ThemeId = 'light' | 'dark' | 'clean_white';
 export type MainView = 'workbench' | 'manage' | 'processes' | 'overview';
 export type SidebarFilter =
   | 'all'
@@ -27,14 +27,20 @@ export function clampUiZoom(zoom: number): number {
   return Math.round(clamped * 100) / 100;
 }
 
+export function normalizeThemeId(theme: unknown): ThemeId {
+  if (theme === 'dark') return 'dark';
+  if (theme === 'clean_white' || theme === 'warm_beige') return 'clean_white';
+  return 'light';
+}
+
 export function themeLabel(theme: ThemeId): string {
   switch (theme) {
     case 'light':
       return '暖纸浅色';
     case 'dark':
       return '深色模式';
-    case 'warm_beige':
-      return '米黄羊皮纸';
+    case 'clean_white':
+      return '浅白模式';
   }
 }
 

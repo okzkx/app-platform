@@ -76,16 +76,16 @@ const THEME_CARDS: {
     text: '#ebedf2',
   },
   {
-    id: 'warm_beige',
-    label: '米黄羊皮纸',
-    desc: '高对比温润羊皮纸感',
-    topbar: '#f2ead6',
-    canvas: '#fbf8ee',
-    rail: '#f5efe0',
-    card: '#fdf9ed',
-    border: '#e1d6b8',
-    accent: '#1e6a9e',
-    text: '#252017',
+    id: 'clean_white',
+    label: '浅白模式',
+    desc: '清爽浅白配纯白浮卡',
+    topbar: '#f0f3f7',
+    canvas: '#f8f9fb',
+    rail: '#f0f3f7',
+    card: '#ffffff',
+    border: '#dce1e9',
+    accent: '#1f5fa6',
+    text: '#1a1d22',
   },
 ];
 
@@ -189,7 +189,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="ap-settings-card">
                 <div className="ap-settings-subhead">
                   <span>界面主题</span>
-                  <span className="ap-settings-hint">暖纸 / 深色 / 羊皮纸三套色板</span>
+                  <span className="ap-settings-hint">暖纸 / 深色 / 浅白三套色板</span>
                 </div>
                 <div className="ap-theme-card-grid" role="radiogroup" aria-label="界面主题">
                   {THEME_CARDS.map((card) => {

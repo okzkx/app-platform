@@ -19,7 +19,7 @@ export interface PaletteItem {
     | 'view:overview'
     | 'theme:light'
     | 'theme:dark'
-    | 'theme:warm_beige'
+    | 'theme:clean_white'
     | 'action:add'
     | 'action:settings'
     | 'action:shortcuts'
@@ -105,10 +105,10 @@ const STATIC_COMMANDS: Array<{
     badge: '主题',
   },
   {
-    commandId: 'theme:warm_beige',
-    title: '切换主题：羊皮纸',
-    subtitle: '高对比柔和羊皮纸色调',
-    keywords: 'theme beige parchment 主题 羊皮纸',
+    commandId: 'theme:clean_white',
+    title: '切换主题：浅白模式',
+    subtitle: '素净冷白画布与纯白浮卡，自动同步全部右侧 MCP 内嵌应用',
+    keywords: 'theme white clean light 主题 浅白 白色 纯白',
     badge: '主题',
   },
   {
@@ -128,7 +128,7 @@ const STATIC_COMMANDS: Array<{
   {
     commandId: 'action:settings',
     title: '打开设置面板（主题、缩放与平台偏好）',
-    subtitle: '集中调整暖纸/深色/羊皮纸主题、80%–150% 原生缩放、托盘、轮询与 MCP 保活',
+    subtitle: '集中调整暖纸/深色/浅白主题、80%–150% 原生缩放、托盘、轮询与 MCP 保活',
     keywords: 'settings prefs tray theme zoom 设置 面板 主题 缩放 托盘 偏好',
     badge: '动作',
   },

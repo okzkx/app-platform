@@ -75,5 +75,8 @@ describe('paletteSearch fuzzy ranking', () => {
 
     const darkCmds = buildPaletteItems('深色', sampleApps, [], {}, new Set());
     expect(darkCmds.some((i) => i.commandId === 'theme:dark')).toBe(true);
+
+    const whiteCmds = buildPaletteItems('浅白', sampleApps, [], {}, new Set());
+    expect(whiteCmds.some((i) => i.commandId === 'theme:clean_white')).toBe(true);
   });
 });

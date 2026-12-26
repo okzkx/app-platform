@@ -31,7 +31,7 @@ export function hasNativeWarmPaperMultiSurface(html: string | null | undefined):
 }
 
 /**
- * 将 `app-platform` 的三套主题（暖纸 / 深色 / 羊皮纸）精准映射为 SEP-1865 标准宿主 CSS 变量，
+ * 将 `app-platform` 的三套主题（暖纸 / 深色 / 浅白）精准映射为 SEP-1865 标准宿主 CSS 变量，
  * 使内嵌的 `projects-mgr` / `dsh-dashboard` / `agent-mgr` / `agy-scenes` 等应用自动贴合当前画布且彻底杜绝暗/亮错配与顶栏侧栏漂白。
  */
 export function buildMcpHostContext(
@@ -69,7 +69,7 @@ export function buildMcpHostContext(
     };
   }
 
-  if (themeId === 'warm_beige') {
+  if (themeId === 'clean_white') {
     return {
       theme: 'light',
       displayMode: 'inline',
@@ -77,18 +77,18 @@ export function buildMcpHostContext(
       styles: {
         variables: {
           ...fontVars,
-          '--color-background-primary': '#fbf8ee',
-          '--color-background-secondary': '#fffdf7',
-          '--color-background-tertiary': '#efe6ce',
-          '--color-text-primary': '#252017',
-          '--color-text-secondary': '#5a503e',
-          '--color-text-tertiary': '#827660',
-          '--color-border-primary': '#e1d6b8',
-          '--color-border-secondary': '#ebe1c9',
-          '--color-text-info': '#1e6a9e',
-          '--color-text-success': '#157a55',
-          '--color-text-warning': '#a8600b',
-          '--color-text-danger': '#be2a46',
+          '--color-background-primary': '#f8f9fb',
+          '--color-background-secondary': '#ffffff',
+          '--color-background-tertiary': '#eaeef4',
+          '--color-text-primary': '#1a1d22',
+          '--color-text-secondary': '#4f5664',
+          '--color-text-tertiary': '#7b8392',
+          '--color-border-primary': '#dce1e9',
+          '--color-border-secondary': '#e8ecf2',
+          '--color-text-info': '#1f5fa6',
+          '--color-text-success': '#157f56',
+          '--color-text-warning': '#b05a0c',
+          '--color-text-danger': '#c42b3c',
         },
       },
     };

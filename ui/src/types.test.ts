@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampUiZoom, appKindLabel } from './types';
+import { clampUiZoom, appKindLabel, normalizeThemeId, themeLabel } from './types';
 
 describe('types helpers', () => {
   it('clamps ui zoom to 0.8-1.5 safely', () => {
@@ -8,6 +8,18 @@ describe('types helpers', () => {
     expect(clampUiZoom(1.30004)).toBe(1.3);
     expect(clampUiZoom(2.1)).toBe(1.5);
     expect(clampUiZoom(Number.NaN)).toBe(1.0);
+  });
+
+  it('normalizes legacy warm_beige to clean_white and exposes plain Chinese theme labels', () => {
+    expect(normalizeThemeId('light')).toBe('light');
+    expect(normalizeThemeId('dark')).toBe('dark');
+    expect(normalizeThemeId('clean_white')).toBe('clean_white');
+    expect(normalizeThemeId('warm_beige')).toBe('clean_white');
+    expect(normalizeThemeId('unknown')).toBe('light');
+
+    expect(themeLabel('light')).toBe('暖纸浅色');
+    expect(themeLabel('dark')).toBe('深色模式');
+    expect(themeLabel('clean_white')).toBe('浅白模式');
   });
 
   it('returns plain Chinese labels for all four app kinds', () => {

@@ -54,6 +54,7 @@ import {
   clampUiZoom,
   formatMemoryMb,
   formatUptime,
+  normalizeThemeId,
   type AppPreferences,
   type AppRegistryData,
   type AppRuntimeSnapshot,
@@ -365,7 +366,10 @@ export const App: React.FC<AppProps> = ({
     try {
       const payload = await transport.bootstrap();
       setRegistry(payload.registry);
-      setPrefs(payload.preferences);
+      setPrefs({
+        ...payload.preferences,
+        theme: normalizeThemeId(payload.preferences.theme),
+      });
       setDataDir(payload.dataDir);
       if (payload.version) setAppVersion(payload.version);
       if (payload.openSettings && !initialOpenSettingsRef.current) {
@@ -1656,8 +1660,8 @@ export const App: React.FC<AppProps> = ({
               case 'theme:dark':
                 updatePrefs({ theme: 'dark' });
                 break;
-              case 'theme:warm_beige':
-                updatePrefs({ theme: 'warm_beige' });
+              case 'theme:clean_white':
+                updatePrefs({ theme: 'clean_white' });
                 break;
               case 'action:add':
                 setAddModalOpen(true);
