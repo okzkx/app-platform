@@ -1,8 +1,9 @@
 import React from 'react';
-import type { AppEntry, AppRuntimeSnapshot } from '../types';
+import type { AppEntry, AppRuntimeSnapshot, FreshnessInfo } from '../types';
 import type { ContextMenuEntry } from './ContextMenu';
 import {
   IconBook,
+  IconBuild,
   IconCopy,
   IconEmbed,
   IconExternal,
@@ -26,6 +27,8 @@ export interface AppContextMenuCallbacks {
   onFocusApp?: (appId: string) => void;
   onGracefulCloseApp?: (appId: string) => void;
   onRestartApp?: (appId: string) => void;
+  onStartBuild?: (appId: string) => void;
+  onCancelBuild?: (appId: string) => void;
   onOpenInExplorer?: (path: string) => void;
   onRevealInExplorer?: (path: string) => void;
   onOpenInTerminal?: (path: string) => void;
@@ -46,6 +49,7 @@ export function buildAppContextMenuItems(
   rt: AppRuntimeSnapshot | undefined,
   isEmbedded: boolean,
   cb: AppContextMenuCallbacks,
+  buildMeta?: { freshness?: FreshnessInfo | null; isBuilding?: boolean },
 ): ContextMenuEntry[] {
   const isMcp = app.kind === 'tauri_mcp';
   const isRunning = Boolean(rt && rt.instanceCount > 0);
@@ -133,6 +137,41 @@ export function buildAppContextMenuItems(
       icon: <IconBook size={13} />,
       onSelect: () => cb.onSelectIntro?.(app.id),
     });
+  }
+
+  const isBuildableSource = Boolean(
+    buildMeta?.freshness?.isSourceProject ||
+      app.kind === 'source_exe' ||
+      app.kind === 'tauri_source' ||
+      app.buildConfig,
+  );
+  if (isBuildableSource) {
+    if (buildMeta?.isBuilding && cb.onCancelBuild) {
+      items.push({
+        kind: 'item',
+        id: 'app-cancel-build',
+        label: '取消正在进行的构建',
+        icon: <IconStop size={12} />,
+        danger: true,
+        onSelect: () => cb.onCancelBuild?.(app.id),
+      });
+    } else if (cb.onStartBuild) {
+      const status = buildMeta?.freshness?.status;
+      const buildLabel =
+        status === 'missing_release'
+          ? '构建 Release 产物'
+          : status === 'outdated'
+            ? '重新构建最新 Release'
+            : '执行 Release 构建';
+      items.push({
+        kind: 'item',
+        id: 'app-start-build',
+        label: buildLabel,
+        icon: <IconBuild size={13} />,
+        title: buildMeta?.freshness?.hint || '按配置的构建指令生成最新 Release',
+        onSelect: () => cb.onStartBuild?.(app.id),
+      });
+    }
   }
 
   // 系统位置与复制标配

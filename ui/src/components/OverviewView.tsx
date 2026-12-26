@@ -4,9 +4,11 @@ import {
   formatMemoryMb,
   type AppEntry,
   type AppRuntimeSnapshot,
+  type FreshnessInfo,
   type RuntimeOverviewSnapshot,
   type WorkSet,
 } from '../types';
+import { getFreshnessBadgeMeta } from '../buildCommand';
 import { useContextMenu } from './ContextMenu';
 import {
   buildAppContextMenuItems,
@@ -20,6 +22,8 @@ interface OverviewViewProps {
   runtime: RuntimeOverviewSnapshot;
   runtimeByApp: Record<string, AppRuntimeSnapshot>;
   embeddedAppIds: Set<string>;
+  freshnessByApp?: Record<string, FreshnessInfo>;
+  buildingAppIds?: Set<string>;
   onSelectApp: (appId: string) => void;
   onOpenEmbedded?: (appId: string) => void;
   onLaunchApp: (appId: string) => void;
@@ -41,6 +45,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   runtime,
   runtimeByApp,
   embeddedAppIds,
+  freshnessByApp,
+  buildingAppIds,
   onSelectApp,
   onOpenEmbedded,
   onLaunchApp,
@@ -263,6 +269,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     const isRunning = Boolean(rt && rt.instanceCount > 0);
                     const isEmbedded = Boolean(rt?.mcpEmbeddedActive || embeddedAppIds.has(app.id));
                     const isMcp = app.kind === 'tauri_mcp';
+                    const freshness = freshnessByApp?.[app.id];
+                    const isBuilding = Boolean(buildingAppIds?.has(app.id));
+                    const freshBadge = getFreshnessBadgeMeta(freshness, isBuilding);
+                    const showFreshBadge = Boolean(
+                      freshBadge &&
+                        (isBuilding ||
+                          freshness?.status === 'missing_release' ||
+                          freshness?.status === 'outdated'),
+                    );
 
                     return (
                       <div
@@ -274,7 +289,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           if (!contextMenuCallbacks) return;
                           openContextMenu(
                             e,
-                            buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks),
+                            buildAppContextMenuItems(app, rt, isEmbedded, contextMenuCallbacks, {
+                              freshness,
+                              isBuilding,
+                            }),
                             { ariaLabel: `${app.name} 上下文菜单` },
                           );
                         }}
@@ -339,6 +357,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             </span>
                           )}
                           {isEmbedded && <span className="ap-badge is-accent">右侧内嵌中</span>}
+                          {showFreshBadge && freshBadge && (
+                            <span
+                              className={`ap-badge ${freshBadge.tone}`}
+                              title={freshness?.hint || freshBadge.label}
+                            >
+                              {freshBadge.label}
+                            </span>
+                          )}
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 'auto', paddingTop: 4 }}>

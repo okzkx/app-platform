@@ -51,6 +51,8 @@ import {
   type AppPreferences,
   type AppRegistryData,
   type AppRuntimeSnapshot,
+  type BuildJobState,
+  type FreshnessInfo,
   type MainView,
   type RuntimeOverviewSnapshot,
   type SidebarFilter,
@@ -105,6 +107,9 @@ export const App: React.FC<AppProps> = ({
   const embedHostRef = useRef<EmbeddedMcpHostHandle>(null);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
+  const [freshnessByApp, setFreshnessByApp] = useState<Record<string, FreshnessInfo>>({});
+  const [buildingAppIds, setBuildingAppIds] = useState<Set<string>>(new Set());
+  const [forceLogsNonce, setForceLogsNonce] = useState(0);
   const [confirmKillActive, setConfirmKillActive] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -113,6 +118,26 @@ export const App: React.FC<AppProps> = ({
     setToast({ text, tone });
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
+  }, []);
+
+  const refreshAllFreshness = useCallback(() => {
+    void transport
+      .checkAllFreshness()
+      .then(setFreshnessByApp)
+      .catch(() => {});
+  }, [transport]);
+
+  const handleFreshnessChanged = useCallback((appId: string, next: FreshnessInfo) => {
+    setFreshnessByApp((prev) => ({ ...prev, [appId]: next }));
+  }, []);
+
+  const handleBuildStateChanged = useCallback((appId: string, state: BuildJobState) => {
+    setBuildingAppIds((prev) => {
+      const next = new Set(prev);
+      if (state === 'running') next.add(appId);
+      else next.delete(appId);
+      return next;
+    });
   }, []);
 
   const loadBootstrap = useCallback(async () => {
@@ -129,12 +154,13 @@ export const App: React.FC<AppProps> = ({
         setSettingsOpen(true);
       }
       setPrefsLoaded(true);
+      refreshAllFreshness();
     } catch (e) {
       showToast(`加载应用清册失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally {
       setRefreshing(false);
     }
-  }, [transport, showToast]);
+  }, [transport, showToast, refreshAllFreshness]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -398,6 +424,7 @@ export const App: React.FC<AppProps> = ({
     const res = await transport.addAppFromPath(path, customName, group);
     setRegistry(res.registry);
     updatePrefs({ selectedAppId: res.app.id, activeView: 'workbench' });
+    refreshAllFreshness();
     showToast(
       res.updatedExisting ? `已更新应用「${res.app.name}」` : `已添加应用「${res.app.name}」`,
       'ok',
@@ -411,6 +438,7 @@ export const App: React.FC<AppProps> = ({
     if (first) {
       updatePrefs({ selectedAppId: first.id, activeView: 'workbench' });
     }
+    refreshAllFreshness();
     showToast(
       `批量导入完成：新增 ${res.added.length}、更新 ${res.updated.length}${
         res.errors.length > 0 ? `、跳过 ${res.errors.length}` : ''
@@ -582,6 +610,10 @@ export const App: React.FC<AppProps> = ({
     try {
       const res = await transport.redetectApp(appId);
       setRegistry(res.registry);
+      void transport
+        .checkAppFreshness(appId)
+        .then((f) => handleFreshnessChanged(appId, f))
+        .catch(() => {});
       showToast(`已重新探测「${res.app.name}」：${appKindLabel(res.app.kind)}`, 'ok');
     } catch (e) {
       showToast(`重新探测失败：${e instanceof Error ? e.message : String(e)}`, 'error');
@@ -743,6 +775,39 @@ export const App: React.FC<AppProps> = ({
     [transport, recordAppUsageLocal, showToast, refreshRuntimeSafe],
   );
 
+  const handleStartBuildFromMenu = useCallback(
+    (appId: string) => {
+      setActiveEmbeddedAppId(null);
+      updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+      void transport
+        .startBuild(appId, null)
+        .then((st) => {
+          handleBuildStateChanged(appId, st.state);
+          setForceLogsNonce((n) => n + 1);
+          showToast(`已开始构建：${st.commandDisplay}`, 'info');
+        })
+        .catch((e) =>
+          showToast(`无法启动构建：${e instanceof Error ? e.message : String(e)}`, 'error'),
+        );
+    },
+    [transport, updatePrefs, handleBuildStateChanged, showToast],
+  );
+
+  const handleCancelBuildFromMenu = useCallback(
+    (appId: string) => {
+      void transport
+        .cancelBuild(appId)
+        .then((st) => {
+          handleBuildStateChanged(appId, st.state);
+          showToast('已取消构建并清理子进程树', 'info');
+        })
+        .catch((e) =>
+          showToast(`取消构建失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+        );
+    },
+    [transport, handleBuildStateChanged, showToast],
+  );
+
   const appContextCallbacks: AppContextMenuCallbacks = useMemo(
     () => ({
       onSelectIntro: handleSelectAppIntro,
@@ -760,6 +825,8 @@ export const App: React.FC<AppProps> = ({
       onRestartApp: (id) => {
         void handleRestartApp(id);
       },
+      onStartBuild: handleStartBuildFromMenu,
+      onCancelBuild: handleCancelBuildFromMenu,
       onOpenInExplorer: handleOpenInExplorer,
       onRevealInExplorer: handleRevealInExplorer,
       onOpenInTerminal: handleOpenInTerminal,
@@ -780,6 +847,8 @@ export const App: React.FC<AppProps> = ({
       handleSelectAppIntro,
       handleOpenEmbedded,
       handleLaunchAppSimple,
+      handleStartBuildFromMenu,
+      handleCancelBuildFromMenu,
       handleOpenInExplorer,
       handleRevealInExplorer,
       handleOpenInTerminal,
@@ -973,6 +1042,8 @@ export const App: React.FC<AppProps> = ({
             sort={prefs.sidebarSort}
             runtimeByApp={runtimeByApp}
             embeddedAppIds={embeddedAppIdSet}
+            freshnessByApp={freshnessByApp}
+            buildingAppIds={buildingAppIds}
             onResizeWidth={(w) => setPrefs((p) => ({ ...p, sidebarWidth: w }))}
             onResizeCommit={(w) => updatePrefs({ sidebarWidth: w })}
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
@@ -1022,6 +1093,8 @@ export const App: React.FC<AppProps> = ({
                     groups={registry.groups}
                     runtimeByApp={runtimeByApp}
                     embeddedAppIds={embeddedAppIdSet}
+                    freshnessByApp={freshnessByApp}
+                    buildingAppIds={buildingAppIds}
                     onOpenAddModal={() => setAddModalOpen(true)}
                     onSelectIntro={handleSelectAppIntro}
                     onOpenEmbedded={handleOpenEmbedded}
@@ -1053,6 +1126,8 @@ export const App: React.FC<AppProps> = ({
                   <CommandCardView
                     app={activeApp}
                     transport={transport}
+                    initialFreshness={freshnessByApp[activeApp.id] ?? null}
+                    forceLogsNonce={forceLogsNonce}
                     isEmbeddedActive={embeddedAppIdSet.has(activeApp.id)}
                     onOpenEmbedded={
                       activeApp.kind === 'tauri_mcp'
@@ -1064,10 +1139,21 @@ export const App: React.FC<AppProps> = ({
                         ? () => void embedHostRef.current?.stopSession(activeApp.id, activeApp.name)
                         : undefined
                     }
+                    onRestartEmbedded={
+                      activeApp.kind === 'tauri_mcp' && embeddedAppIdSet.has(activeApp.id)
+                        ? () => {
+                            void embedHostRef.current
+                              ?.stopSession(activeApp.id, activeApp.name)
+                              .then(() => handleOpenEmbedded(activeApp.id));
+                          }
+                        : undefined
+                    }
                     onEditApp={() => setEditingApp(activeApp)}
                     onRedetect={() => void handleRedetect(activeApp.id)}
                     onRegistryChanged={setRegistry}
                     onAppUsed={recordAppUsageLocal}
+                    onFreshnessChanged={handleFreshnessChanged}
+                    onBuildStateChanged={handleBuildStateChanged}
                     onNotify={showToast}
                     onOpenMcpGuide={() => setMcpGuideOpen(true)}
                     extraRuntimeSlot={
@@ -1181,6 +1267,8 @@ export const App: React.FC<AppProps> = ({
               runtime={runtime}
               runtimeByApp={runtimeByApp}
               embeddedAppIds={embeddedAppIdSet}
+              freshnessByApp={freshnessByApp}
+              buildingAppIds={buildingAppIds}
               onSelectApp={handleSelectAppIntro}
               onOpenEmbedded={handleOpenEmbedded}
               onLaunchApp={handleLaunchAppSimple}

@@ -1,17 +1,29 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  formatBuildCommand,
+  formatShortTimestamp,
+  getFreshnessBadgeMeta,
+  parseBuildCommand,
+  resolveEffectiveBuildConfig,
+} from '../buildCommand';
 import type { AppPlatformTransport } from '../transport';
 import {
   appKindLabel,
   type AppEntry,
   type AppReadmeDto,
+  type BuildConfig,
   type BuildJobSnapshot,
+  type BuildJobState,
   type FreshnessInfo,
   type LaunchProfile,
   type LogLine,
   type SourceTargetInfo,
 } from '../types';
+import { copyTextToClipboard } from './ContextMenu';
 import {
   IconBook,
+  IconBuild,
+  IconCopy,
   IconEmbed,
   IconExternal,
   IconFolder,
@@ -27,13 +39,18 @@ import { MarkdownViewer } from './MarkdownViewer';
 interface CommandCardViewProps {
   app: AppEntry;
   transport: AppPlatformTransport;
+  initialFreshness?: FreshnessInfo | null;
+  forceLogsNonce?: number;
   isEmbeddedActive?: boolean;
   onOpenEmbedded?: () => void;
   onStopEmbedded?: () => void;
+  onRestartEmbedded?: () => void;
   onEditApp: () => void;
   onRedetect: () => void;
   onRegistryChanged: (next: import('../types').AppRegistryData) => void;
   onAppUsed?: (appId: string, alsoLaunched?: boolean) => void;
+  onFreshnessChanged?: (appId: string, next: FreshnessInfo) => void;
+  onBuildStateChanged?: (appId: string, state: BuildJobState) => void;
   onNotify: (msg: string, tone?: 'info' | 'ok' | 'error') => void;
   onOpenMcpGuide?: () => void;
   extraRuntimeSlot?: React.ReactNode;
@@ -65,13 +82,18 @@ function joinRelativeWindowsPath(rootPath: string, relHref: string): string {
 export const CommandCardView: React.FC<CommandCardViewProps> = ({
   app,
   transport,
+  initialFreshness = null,
+  forceLogsNonce = 0,
   isEmbeddedActive = false,
   onOpenEmbedded,
   onStopEmbedded,
+  onRestartEmbedded,
   onEditApp,
   onRedetect,
   onRegistryChanged,
   onAppUsed,
+  onFreshnessChanged,
+  onBuildStateChanged,
   onNotify,
   onOpenMcpGuide,
   extraRuntimeSlot,
@@ -80,18 +102,36 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   const [launching, setLaunching] = useState(false);
   const [readme, setReadme] = useState<AppReadmeDto | null>(null);
   const [readmeLoading, setReadmeLoading] = useState(true);
-  const [freshness, setFreshness] = useState<FreshnessInfo | null>(null);
+  const [freshness, setFreshness] = useState<FreshnessInfo | null>(initialFreshness);
+  const [checkingFreshness, setCheckingFreshness] = useState(false);
   const [targets, setTargets] = useState<SourceTargetInfo[]>([]);
   const [buildJob, setBuildJob] = useState<BuildJobSnapshot | null>(null);
+  const [buildCmdDraft, setBuildCmdDraft] = useState('');
+  const [savingBuildCmd, setSavingBuildCmd] = useState(false);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [totalBuffered, setTotalBuffered] = useState(0);
   const [addingProfile, setAddingProfile] = useState(false);
   const [newProfName, setNewProfName] = useState('');
   const [newProfExe, setNewProfExe] = useState(app.entryPath);
   const [newProfArgs, setNewProfArgs] = useState('');
+  const prevBuildStateRef = useRef<BuildJobState | null>(null);
 
-  const isSource = app.kind === 'source_exe' || app.kind === 'tauri_source';
   const isMcp = app.kind === 'tauri_mcp';
+  const shouldProbeSource =
+    app.kind === 'source_exe' ||
+    app.kind === 'tauri_source' ||
+    app.kind === 'tauri_mcp' ||
+    Boolean(app.buildConfig);
+  const isSourceProject = Boolean(
+    freshness
+      ? freshness.isSourceProject
+      : app.kind === 'source_exe' || app.kind === 'tauri_source',
+  );
+  const effectiveBuild = resolveEffectiveBuildConfig(app, freshness);
+  const effectiveBuildText = formatBuildCommand(effectiveBuild);
+  const recommendedBuildText = formatBuildCommand(freshness?.recommendedBuild);
+  const isBuilding = buildJob?.state === 'running';
+  const freshBadge = getFreshnessBadgeMeta(freshness, isBuilding);
 
   const loadReadme = useCallback(async () => {
     setReadmeLoading(true);
@@ -113,6 +153,20 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     }
   }, [app.id, transport]);
 
+  const refreshFreshnessOnly = useCallback(async () => {
+    if (!shouldProbeSource) return;
+    setCheckingFreshness(true);
+    try {
+      const next = await transport.checkAppFreshness(app.id);
+      setFreshness(next);
+      onFreshnessChanged?.(app.id, next);
+    } catch {
+      // 忽略单次探测异常
+    } finally {
+      setCheckingFreshness(false);
+    }
+  }, [app.id, shouldProbeSource, transport, onFreshnessChanged]);
+
   const loadAppContext = useCallback(async () => {
     void loadReadme();
 
@@ -124,32 +178,70 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
       // 忽略日志初始读取异常
     }
 
-    if (isSource) {
+    if (shouldProbeSource) {
+      setCheckingFreshness(true);
       void transport
         .checkAppFreshness(app.id)
-        .then(setFreshness)
-        .catch(() => setFreshness(null));
+        .then((next) => {
+          setFreshness(next);
+          onFreshnessChanged?.(app.id, next);
+        })
+        .catch(() => setFreshness(null))
+        .finally(() => setCheckingFreshness(false));
       void transport
         .discoverAppTargets(app.id)
         .then(setTargets)
         .catch(() => setTargets([]));
       void transport
         .getBuildStatus(app.id)
-        .then(setBuildJob)
+        .then((st) => {
+          prevBuildStateRef.current = st.state;
+          setBuildJob(st);
+          onBuildStateChanged?.(app.id, st.state);
+        })
         .catch(() => setBuildJob(null));
     } else {
       setFreshness(null);
       setTargets([]);
       setBuildJob(null);
+      prevBuildStateRef.current = null;
     }
-  }, [app.id, isSource, loadReadme, transport]);
+  }, [
+    app.id,
+    shouldProbeSource,
+    loadReadme,
+    transport,
+    onFreshnessChanged,
+    onBuildStateChanged,
+  ]);
 
   useEffect(() => {
     setTab('intro');
     setNewProfExe(app.entryPath);
     setAddingProfile(false);
+    setFreshness(initialFreshness);
     void loadAppContext();
-  }, [app.id, app.entryPath, loadAppContext]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id, app.entryPath]);
+
+  // 同步当前构建命令草稿（应用切换或配置更新后自动对齐）
+  useEffect(() => {
+    setBuildCmdDraft(effectiveBuildText);
+  }, [app.id, effectiveBuildText]);
+
+  // 外部（如右键菜单）触发构建时，立即拉取运行态并切到实时日志页
+  useEffect(() => {
+    if (forceLogsNonce <= 0) return;
+    setTab('logs');
+    void transport
+      .getBuildStatus(app.id)
+      .then((st) => {
+        prevBuildStateRef.current = st.state;
+        setBuildJob(st);
+        onBuildStateChanged?.(app.id, st.state);
+      })
+      .catch(() => {});
+  }, [forceLogsNonce, app.id, transport, onBuildStateChanged]);
 
   // 订阅实时 stdout/stderr 环形日志流
   useEffect(() => {
@@ -165,23 +257,53 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     return unsub;
   }, [app.id, transport]);
 
-  // 构建进行中时轮询构建结束态
+  // 构建进行中时轮询构建结束态，构建成功后自动刷新目标产物、独立窗入口与新鲜度
   useEffect(() => {
     if (buildJob?.state !== 'running') return;
     const timer = window.setInterval(() => {
       void transport
         .getBuildStatus(app.id)
-        .then((st) => {
+        .then(async (st) => {
+          const prev = prevBuildStateRef.current;
+          prevBuildStateRef.current = st.state;
           setBuildJob(st);
-          if (st.state !== 'running') {
-            void transport.checkAppFreshness(app.id).then(setFreshness).catch(() => {});
-            void transport.discoverAppTargets(app.id).then(setTargets).catch(() => {});
+          onBuildStateChanged?.(app.id, st.state);
+          if (st.state !== 'running' && prev === 'running') {
+            if (st.state === 'succeeded') {
+              try {
+                const refreshed = await transport.refreshAppAfterBuild(app.id);
+                onRegistryChanged(refreshed.registry);
+                setFreshness(refreshed.freshness);
+                onFreshnessChanged?.(app.id, refreshed.freshness);
+                setTargets(refreshed.targets);
+                onNotify(`「${app.name}」Release 构建成功，已自动刷新产物与状态`, 'ok');
+              } catch {
+                void refreshFreshnessOnly();
+                void transport.discoverAppTargets(app.id).then(setTargets).catch(() => {});
+              }
+            } else {
+              void refreshFreshnessOnly();
+              void transport.discoverAppTargets(app.id).then(setTargets).catch(() => {});
+              if (st.state === 'failed') {
+                onNotify(st.message || `「${app.name}」构建失败，请查看实时日志`, 'error');
+              }
+            }
           }
         })
         .catch(() => {});
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [app.id, buildJob?.state, transport]);
+  }, [
+    app.id,
+    app.name,
+    buildJob?.state,
+    transport,
+    onBuildStateChanged,
+    onRegistryChanged,
+    onFreshnessChanged,
+    onNotify,
+    refreshFreshnessOnly,
+  ]);
 
   const handleLaunch = async (profileId?: string | null) => {
     setLaunching(true);
@@ -204,10 +326,13 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     }
   };
 
-  const handleStartBuild = async () => {
+  const handleStartBuild = async (overrideCfg?: BuildConfig | null) => {
     try {
-      const st = await transport.startBuild(app.id, null);
+      const targetCfg = overrideCfg ?? effectiveBuild ?? null;
+      const st = await transport.startBuild(app.id, targetCfg);
+      prevBuildStateRef.current = st.state;
       setBuildJob(st);
+      onBuildStateChanged?.(app.id, st.state);
       setTab('logs');
       onNotify(`已开始构建：${st.commandDisplay}`, 'info');
     } catch (e) {
@@ -218,11 +343,43 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   const handleCancelBuild = async () => {
     try {
       const st = await transport.cancelBuild(app.id);
+      prevBuildStateRef.current = st.state;
       setBuildJob(st);
+      onBuildStateChanged?.(app.id, st.state);
       onNotify('已取消构建并清理子进程树', 'info');
     } catch (e) {
       onNotify(`取消构建失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     }
+  };
+
+  const handleSaveBuildCommand = async (cfgToSave?: BuildConfig | null) => {
+    const parsed =
+      cfgToSave !== undefined
+        ? cfgToSave
+        : parseBuildCommand(buildCmdDraft, app.buildConfig?.workingDir ?? app.rootPath);
+    setSavingBuildCmd(true);
+    try {
+      const nextReg = await transport.updateApp({
+        ...app,
+        buildConfig: parsed,
+      });
+      onRegistryChanged(nextReg);
+      onNotify(
+        parsed ? `已保存构建指令：${formatBuildCommand(parsed)}` : '已清空自定义构建指令，将使用推荐指令',
+        'ok',
+      );
+    } catch (e) {
+      onNotify(`保存构建指令失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setSavingBuildCmd(false);
+    }
+  };
+
+  const handleCopyBuildCommand = (cmdText: string) => {
+    if (!cmdText.trim()) return;
+    void copyTextToClipboard(cmdText).then((ok) => {
+      onNotify(ok ? '已复制构建指令到剪贴板' : '复制构建指令失败', ok ? 'ok' : 'error');
+    });
   };
 
   const handleCreateProfile = async () => {
@@ -312,6 +469,14 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
               {app.peMeta.fileVersion && (
                 <span className="ap-pill ap-mono">v{app.peMeta.fileVersion}</span>
               )}
+              {isSourceProject && freshBadge && (
+                <span
+                  className={`ap-badge ${freshBadge.tone}`}
+                  title={freshness?.hint || freshBadge.label}
+                >
+                  {freshBadge.label}
+                </span>
+              )}
               {isMcp && isEmbeddedActive && (
                 <span className="ap-badge is-accent">右侧直显保活中</span>
               )}
@@ -380,7 +545,11 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
             ) : (
               <button
                 type="button"
-                className="ap-btn ap-btn-primary"
+                className={`ap-btn ${
+                  isSourceProject && freshness?.status === 'missing_release'
+                    ? ''
+                    : 'ap-btn-primary'
+                }`}
                 disabled={launching}
                 onClick={() => void handleLaunch()}
               >
@@ -407,6 +576,185 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 源码工程构建与版本感知提醒条（默认「应用介绍」页直接可见，缺 Release 或有更新时一键直达构建） */}
+        {isSourceProject &&
+          (isBuilding ||
+            buildJob?.state === 'failed' ||
+            buildJob?.state === 'succeeded' ||
+            freshness?.status === 'missing_release' ||
+            freshness?.status === 'outdated') && (
+            <div
+              className={`ap-freshness-banner ${
+                isBuilding
+                  ? 'is-building'
+                  : buildJob?.state === 'failed' || freshness?.status === 'missing_release'
+                    ? 'is-missing'
+                    : freshness?.status === 'outdated'
+                      ? 'is-stale'
+                      : 'is-ok'
+              }`}
+              role="region"
+              aria-label="源码构建状态提醒"
+            >
+              <div className="ap-freshness-main">
+                <div className="ap-freshness-line">
+                  <strong className="ap-freshness-title">
+                    {isBuilding
+                      ? '正在构建 Release...'
+                      : buildJob?.state === 'failed'
+                        ? buildJob.message || 'Release 构建失败'
+                        : freshness?.status === 'missing_release'
+                          ? freshness.hasDebugOnly
+                            ? '仅有 Debug 产物 · 尚未构建 Release'
+                            : '尚未构建完整 Release 产物'
+                          : freshness?.status === 'outdated'
+                            ? freshness.versionMismatch
+                              ? '源码版本号已变更 · 当前构建已过期'
+                              : '源码有新改动 · 当前不是最新 Release 构建'
+                            : 'Release 构建已完成，当前已是最新版本'}
+                  </strong>
+                  {freshness?.projectTech && (
+                    <span className="ap-pill">{freshness.projectTech}</span>
+                  )}
+                  {freshness?.sourceVersion && (
+                    <span className="ap-pill ap-mono">
+                      源码 v{freshness.sourceVersion}
+                      {freshness.versionMismatch && freshness.builtVersion
+                        ? ` ≠ 已构 v${freshness.builtVersion}`
+                        : ''}
+                    </span>
+                  )}
+                  {freshness?.gitHeadShort && (
+                    <span className="ap-pill ap-mono">
+                      HEAD {freshness.gitHeadShort}
+                      {freshness.gitDirty ? ' · 未提交' : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="ap-freshness-desc">
+                  {isBuilding
+                    ? buildJob?.message || `正在执行：${buildJob?.commandDisplay}`
+                    : freshness?.hint}
+                </div>
+
+                {freshness && freshness.artifacts.length > 0 && (
+                  <div className="ap-freshness-artifacts">
+                    {freshness.artifacts.map((art) => (
+                      <span
+                        key={`${art.label}-${art.path}`}
+                        className={`ap-artifact-chip ${
+                          !art.exists || !art.isRelease
+                            ? 'is-missing'
+                            : art.isStale
+                              ? 'is-stale'
+                              : 'is-ok'
+                        }`}
+                        title={art.path}
+                      >
+                        {!art.exists
+                          ? `✗ ${art.label}（未构建）`
+                          : !art.isRelease
+                            ? `! ${art.label}（非 Release）`
+                            : art.isStale
+                              ? `● ${art.label}（待更新）`
+                              : `✓ ${art.label}`}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {effectiveBuildText && (
+                  <div className="ap-build-cmd-preview">
+                    <span className="ap-build-cmd-label">构建指令</span>
+                    <code className="ap-mono ap-build-cmd-code">{effectiveBuildText}</code>
+                    <button
+                      type="button"
+                      className="ap-icon-btn ap-sb-icon-btn"
+                      onClick={() => handleCopyBuildCommand(effectiveBuildText)}
+                      title="复制构建指令"
+                      aria-label="复制构建指令"
+                    >
+                      <IconCopy size={11} />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="ap-freshness-actions">
+                {isBuilding ? (
+                  <>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm"
+                      onClick={() => setTab('logs')}
+                    >
+                      查看构建日志
+                    </button>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-danger ap-btn-sm"
+                      onClick={() => void handleCancelBuild()}
+                    >
+                      <IconStop size={10} />
+                      <span>取消构建</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {effectiveBuild && (
+                      <button
+                        type="button"
+                        className={`ap-btn ap-btn-sm ${
+                          freshness?.status === 'missing_release' ||
+                          freshness?.status === 'outdated' ||
+                          buildJob?.state === 'failed'
+                            ? 'ap-btn-primary'
+                            : ''
+                        }`}
+                        onClick={() => void handleStartBuild()}
+                      >
+                        <IconBuild size={11} />
+                        <span>
+                          {buildJob?.state === 'failed'
+                            ? '重试构建'
+                            : freshness?.status === 'missing_release'
+                              ? '一键构建 Release'
+                              : '重新构建 Release'}
+                        </span>
+                      </button>
+                    )}
+                    {buildJob?.state === 'failed' && (
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-sm"
+                        onClick={() => setTab('logs')}
+                      >
+                        查看错误日志
+                      </button>
+                    )}
+                    {buildJob?.state === 'succeeded' && isMcp && isEmbeddedActive && onRestartEmbedded && (
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-accent-soft ap-btn-sm"
+                        onClick={onRestartEmbedded}
+                      >
+                        重启右侧直显加载新版
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-subtle ap-btn-sm"
+                      onClick={() => setTab('config')}
+                    >
+                      配置指令
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
         {/* 未接 MCP 的自有源码 Tauri 温和引导条 */}
         {app.kind === 'tauri_source' && (
@@ -577,13 +925,159 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
 
       {tab === 'config' && (
         <>
-          {/* 源码新鲜度提示与按需用户构建 */}
-          {isSource && freshness && (
-            <section className="ap-card" style={{ padding: '12px 14px' }}>
-              <div className={`ap-freshness-banner ${freshness.sourceIsNewer ? 'is-stale' : ''}`}>
-                <span>{freshness.hint}</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {buildJob?.state === 'running' ? (
+          {/* 源码版本新鲜度检测、逐项产物核验与构建指令工作卡（覆盖 Tauri+MCP / Tauri 源码 / 源码 EXE 等全部源码工程） */}
+          {isSourceProject && (
+            <section
+              className="ap-card"
+              style={{ display: 'flex', flexDirection: 'column', gap: 11 }}
+              aria-label="源码版本与构建指令"
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 13.5 }}>源码版本检测与 Release 构建指令</strong>
+                  {freshness?.projectTech && <span className="ap-pill">{freshness.projectTech}</span>}
+                  {freshBadge && (
+                    <span className={`ap-badge ${freshBadge.tone}`}>{freshBadge.label}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="ap-btn ap-btn-sm"
+                  disabled={checkingFreshness}
+                  onClick={() => void refreshFreshnessOnly()}
+                >
+                  <IconRefresh size={11} />
+                  <span>{checkingFreshness ? '检测中...' : '重新检测版本'}</span>
+                </button>
+              </div>
+
+              {freshness && (
+                <div style={{ fontSize: 12, color: 'var(--fg-secondary)', lineHeight: 1.5 }}>
+                  {freshness.hint}
+                  {freshness.newestSourceFile && freshness.status === 'outdated' && (
+                    <span className="ap-mono" style={{ marginLeft: 6, color: 'var(--fg-muted)' }}>
+                      （最新变动：{freshness.newestSourceFile}）
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {freshness && freshness.artifacts.length > 0 && (
+                <div className="ap-artifact-list">
+                  {freshness.artifacts.map((art) => (
+                    <div key={`${art.label}-${art.path}`} className="ap-artifact-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <span
+                          className={`ap-badge ${
+                            !art.exists || !art.isRelease
+                              ? 'is-danger'
+                              : art.isStale
+                                ? 'is-warn'
+                                : 'is-ok'
+                          }`}
+                        >
+                          {!art.exists
+                            ? '缺失'
+                            : !art.isRelease
+                              ? '非 Release'
+                              : art.isStale
+                                ? '已过期'
+                                : '最新'}
+                        </span>
+                        <strong style={{ fontSize: 12 }}>{art.label}</strong>
+                        <span
+                          className="ap-mono"
+                          style={{
+                            fontSize: 11,
+                            color: 'var(--fg-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={art.path}
+                        >
+                          {art.path}
+                        </span>
+                      </div>
+                      <span className="ap-mono" style={{ fontSize: 11, color: 'var(--fg-muted)', flexShrink: 0 }}>
+                        {art.modifiedAt ? formatShortTimestamp(art.modifiedAt) : '未生成'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 可编辑的 Release 构建指令区 */}
+              <div className="ap-build-editor-box">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <label
+                    htmlFor="ap-cmd-build-input"
+                    style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--fg-secondary)' }}
+                  >
+                    Release 构建指令（工作目录：
+                    <span className="ap-mono">{app.buildConfig?.workingDir || app.rootPath}</span>）
+                  </label>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    {recommendedBuildText && recommendedBuildText !== buildCmdDraft.trim() && (
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-subtle ap-btn-sm"
+                        onClick={() => {
+                          setBuildCmdDraft(recommendedBuildText);
+                          void handleSaveBuildCommand(freshness?.recommendedBuild ?? null);
+                        }}
+                        title={`恢复为自动推荐指令：${recommendedBuildText}`}
+                      >
+                        恢复推荐指令
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-subtle ap-btn-sm"
+                      disabled={!buildCmdDraft.trim()}
+                      onClick={() => handleCopyBuildCommand(buildCmdDraft)}
+                    >
+                      <IconCopy size={11} />
+                      <span>复制</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <input
+                    id="ap-cmd-build-input"
+                    aria-label="Release 构建指令"
+                    className="ap-input ap-mono"
+                    style={{ flex: '1 1 280px', fontSize: 12 }}
+                    value={buildCmdDraft}
+                    onChange={(e) => setBuildCmdDraft(e.target.value)}
+                    placeholder="如：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 或 npm run tauri:build"
+                  />
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-sm"
+                    disabled={savingBuildCmd || buildCmdDraft.trim() === effectiveBuildText}
+                    onClick={() => void handleSaveBuildCommand()}
+                  >
+                    {savingBuildCmd ? '保存中...' : '保存指令'}
+                  </button>
+                  {isBuilding ? (
                     <button
                       type="button"
                       className="ap-btn ap-btn-danger ap-btn-sm"
@@ -593,17 +1087,23 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                       <span>取消构建</span>
                     </button>
                   ) : (
-                    app.buildConfig && (
-                      <button
-                        type="button"
-                        className="ap-btn ap-btn-sm"
-                        onClick={() => void handleStartBuild()}
-                      >
-                        <span>
-                          按需构建 ({app.buildConfig.command} {app.buildConfig.args.join(' ')})
-                        </span>
-                      </button>
-                    )
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-primary ap-btn-sm"
+                      disabled={!buildCmdDraft.trim()}
+                      onClick={() => {
+                        const parsed = parseBuildCommand(
+                          buildCmdDraft,
+                          app.buildConfig?.workingDir ?? app.rootPath,
+                        );
+                        void handleStartBuild(parsed);
+                      }}
+                    >
+                      <IconBuild size={11} />
+                      <span>
+                        {freshness?.status === 'missing_release' ? '构建 Release' : '执行构建'}
+                      </span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -796,7 +1296,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
           )}
 
           {/* 源码工程已发现构建目标快捷切换 */}
-          {isSource && targets.length > 0 && (
+          {isSourceProject && targets.length > 0 && (
             <section className="ap-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <strong style={{ fontSize: 13.5 }}>已扫描构建产物 ({targets.length})</strong>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
