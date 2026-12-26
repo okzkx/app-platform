@@ -13,6 +13,7 @@ import {
   type BootstrapPayload,
   type BuildConfig,
   type BuildJobSnapshot,
+  type BuildRefreshResult,
   type DetectedAppCandidate,
   type FreshnessInfo,
   type LaunchProfile,
@@ -74,6 +75,8 @@ export interface AppPlatformTransport {
   setActiveProfile(appId: string, profileId: string): Promise<AppRegistryData>;
   discoverAppTargets(appId: string): Promise<SourceTargetInfo[]>;
   checkAppFreshness(appId: string): Promise<FreshnessInfo>;
+  checkAllFreshness(): Promise<Record<string, FreshnessInfo>>;
+  refreshAppAfterBuild(appId: string): Promise<BuildRefreshResult>;
   startBuild(appId: string, overrideCfg?: BuildConfig | null): Promise<BuildJobSnapshot>;
   cancelBuild(appId: string): Promise<BuildJobSnapshot>;
   getBuildStatus(appId: string): Promise<BuildJobSnapshot>;
@@ -230,6 +233,14 @@ class TauriAppTransport implements AppPlatformTransport {
 
   checkAppFreshness(appId: string): Promise<FreshnessInfo> {
     return invoke<FreshnessInfo>('app_check_freshness', { appId });
+  }
+
+  checkAllFreshness(): Promise<Record<string, FreshnessInfo>> {
+    return invoke<Record<string, FreshnessInfo>>('app_check_all_freshness');
+  }
+
+  refreshAppAfterBuild(appId: string): Promise<BuildRefreshResult> {
+    return invoke<BuildRefreshResult>('app_refresh_after_build', { appId });
   }
 
   startBuild(appId: string, overrideCfg?: BuildConfig | null): Promise<BuildJobSnapshot> {
@@ -565,7 +576,33 @@ class MemoryPreviewTransport implements AppPlatformTransport {
   }
 
   async checkAppFreshness(): Promise<FreshnessInfo> {
-    return { exeExists: true, sourceIsNewer: false, hint: '预览模式' };
+    return {
+      exeExists: true,
+      sourceIsNewer: false,
+      hint: '预览模式',
+      status: 'not_applicable',
+      isSourceProject: false,
+      projectTech: '',
+      releaseExists: true,
+      hasDebugOnly: false,
+      versionMismatch: false,
+      gitDirty: false,
+      artifacts: [],
+    };
+  }
+
+  async checkAllFreshness(): Promise<Record<string, FreshnessInfo>> {
+    return {};
+  }
+
+  async refreshAppAfterBuild(appId: string): Promise<BuildRefreshResult> {
+    const app = this.registry.apps.find((a) => a.id === appId) ?? this.registry.apps[0];
+    return {
+      app: structuredClone(app),
+      registry: structuredClone(this.registry),
+      freshness: await this.checkAppFreshness(),
+      targets: [],
+    };
   }
 
   async startBuild(appId: string): Promise<BuildJobSnapshot> {

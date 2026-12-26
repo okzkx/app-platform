@@ -8,7 +8,9 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AppKind, BuildConfig, DetectedAppCandidate, FreshnessInfo};
+use crate::model::{
+    AppKind, BuildConfig, BuildFreshnessStatus, DetectedAppCandidate, FreshnessInfo,
+};
 use crate::storage::{normalize_path_str, path_compare_key};
 
 /// 源码工程发现的单个可执行构建目标明细。
@@ -273,7 +275,11 @@ pub fn check_source_freshness(root_dir: &Path, exe_path: &Path) -> FreshnessInfo
             exe_modified_at: None,
             source_modified_at,
             source_is_newer: true,
-            hint: "目标 .exe 尚未编译或已被清理，可点击「按需构建」生成产物。".to_string(),
+            hint: "目标 .exe 尚未编译或已被清理，可点击「构建 Release」生成产物。".to_string(),
+            status: BuildFreshnessStatus::MissingRelease,
+            is_source_project: true,
+            release_exists: false,
+            ..Default::default()
         };
     }
 
@@ -294,6 +300,14 @@ pub fn check_source_freshness(root_dir: &Path, exe_path: &Path) -> FreshnessInfo
         source_modified_at,
         source_is_newer,
         hint,
+        status: if source_is_newer {
+            BuildFreshnessStatus::Outdated
+        } else {
+            BuildFreshnessStatus::UpToDate
+        },
+        is_source_project: true,
+        release_exists: exe_exists,
+        ..Default::default()
     }
 }
 
@@ -424,6 +438,13 @@ fn infer_default_build_config(root_dir: &Path) -> Option<BuildConfig> {
         return Some(BuildConfig {
             command: "go".to_string(),
             args: vec!["build".to_string(), ".".to_string()],
+            working_dir: Some(root_norm),
+        });
+    }
+    if has_file_with_ext(root_dir, "sln") || has_file_with_ext(root_dir, "csproj") {
+        return Some(BuildConfig {
+            command: "dotnet".to_string(),
+            args: vec!["build".to_string(), "-c".to_string(), "Release".to_string()],
             working_dir: Some(root_norm),
         });
     }

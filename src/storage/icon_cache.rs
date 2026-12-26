@@ -14,6 +14,28 @@ use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use crate::model::PeMetadata;
 use crate::storage::atomic::{make_stable_id, normalize_path_str, path_compare_key};
 
+/// 只读读取 Windows `.exe` 的 PE `FileVersion` 字符串（供源码新鲜度版本核验复用）。
+pub fn read_pe_file_version(exe_path: &Path) -> Option<String> {
+    let is_exe = exe_path.is_file()
+        && exe_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut meta = PeMetadata::default();
+        populate_pe_version_info(exe_path, &mut meta);
+        meta.file_version
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// 为目标可执行文件或应用目录提取（或命中缓存）PE 图标与版本元数据。
 pub fn extract_or_load_pe_metadata(
     entry_path: &Path,

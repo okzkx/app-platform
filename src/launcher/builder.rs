@@ -14,6 +14,9 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+use crate::detector::freshness::{
+    infer_recommended_build_config, is_pwsh_available, preferred_powershell_cmd,
+};
 use crate::launcher::{AppLauncher, LogStream};
 use crate::model::{AppEntry, BuildConfig};
 
@@ -84,11 +87,30 @@ impl BuildRunner {
     ) -> Result<BuildJobSnapshot> {
         let cfg = override_cfg
             .or_else(|| app.build_config.clone())
-            .with_context(|| format!("应用「{}」未配置构建命令", app.name))?;
-        let program = cfg.command.trim();
-        if program.is_empty() {
+            .or_else(|| {
+                let exe = app.effective_profile().exe_path;
+                let exe_opt = if exe.trim().is_empty() {
+                    None
+                } else {
+                    Some(Path::new(&exe))
+                };
+                infer_recommended_build_config(Path::new(&app.root_path), app.kind, exe_opt)
+            })
+            .with_context(|| format!("应用「{}」未配置可用的构建命令", app.name))?;
+        let raw_program = cfg.command.trim();
+        if raw_program.is_empty() {
             bail!("构建命令不能为空");
         }
+        // Windows 下若指令写为 pwsh 但本机未安装 PowerShell 7，自动安全回退系统 powershell.exe
+        let (program, fell_back_ps) = if cfg!(target_os = "windows")
+            && (raw_program.eq_ignore_ascii_case("pwsh")
+                || raw_program.eq_ignore_ascii_case("pwsh.exe"))
+            && !is_pwsh_available()
+        {
+            (preferred_powershell_cmd(), true)
+        } else {
+            (raw_program, false)
+        };
 
         // 防重入检查
         {
@@ -151,6 +173,13 @@ impl BuildRunner {
             guard.insert(app.id.clone(), snap.clone());
         }
 
+        if fell_back_ps {
+            launcher.push_log(
+                &app.id,
+                LogStream::System,
+                "[环境适配] 本机未检测到 pwsh，已自动回退使用 Windows PowerShell 执行构建脚本",
+            );
+        }
         launcher.push_log(
             &app.id,
             LogStream::System,

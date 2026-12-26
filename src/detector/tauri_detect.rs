@@ -6,8 +6,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::detector::freshness::{has_tauri_conf, infer_recommended_build_config};
 use crate::detector::source_exe::discover_source_exes;
-use crate::model::{AppKind, BuildConfig, DetectedAppCandidate, McpMeta};
+use crate::model::{AppKind, DetectedAppCandidate, McpMeta};
 use crate::storage::normalize_path_str;
 
 /// 探测是否包含有效 `mcp_config.json`（SEP-1865 MCP App 协议入口）。
@@ -71,7 +72,7 @@ pub fn detect_tauri_mcp(dir: &Path) -> Option<DetectedAppCandidate> {
         root_path: root_norm.clone(),
         entry_path: root_norm.clone(),
         candidate_exes: all_exes,
-        build_config: infer_tauri_build_config(dir),
+        build_config: infer_recommended_build_config(dir, AppKind::TauriMcp, None),
         mcp: Some(McpMeta {
             config_path: normalize_path_str(&mcp_path),
             server_name: server_name.clone(),
@@ -101,6 +102,11 @@ pub fn detect_tauri_source(dir: &Path) -> Option<DetectedAppCandidate> {
         .unwrap_or_else(|| "Tauri App".to_string());
 
     let candidate_exes = discover_source_exes(dir);
+    let build_config = infer_recommended_build_config(
+        dir,
+        AppKind::TauriSource,
+        candidate_exes.first().map(Path::new),
+    );
     let entry_path = candidate_exes
         .first()
         .cloned()
@@ -118,16 +124,12 @@ pub fn detect_tauri_source(dir: &Path) -> Option<DetectedAppCandidate> {
         root_path: root_norm,
         entry_path,
         candidate_exes,
-        build_config: infer_tauri_build_config(dir),
+        build_config,
         mcp: None,
         pe_meta: Default::default(),
         reason,
         already_added: false,
     })
-}
-
-fn has_tauri_conf(dir: &Path) -> bool {
-    dir.join("src-tauri/tauri.conf.json").is_file() || dir.join("tauri.conf.json").is_file()
 }
 
 fn read_plugin_json_meta(dir: &Path) -> (Option<String>, Option<String>) {
@@ -168,25 +170,6 @@ fn read_tauri_product_name(dir: &Path) -> Option<String> {
         {
             return Some(name.trim().to_string());
         }
-    }
-    None
-}
-
-fn infer_tauri_build_config(dir: &Path) -> Option<BuildConfig> {
-    let root_norm = normalize_path_str(dir);
-    if dir.join("package.json").is_file() {
-        return Some(BuildConfig {
-            command: "npm".to_string(),
-            args: vec!["run".to_string(), "tauri:build".to_string()],
-            working_dir: Some(root_norm),
-        });
-    }
-    if dir.join("src-tauri/Cargo.toml").is_file() {
-        return Some(BuildConfig {
-            command: "cargo".to_string(),
-            args: vec!["build".to_string(), "--release".to_string()],
-            working_dir: Some(normalize_path_str(dir.join("src-tauri"))),
-        });
     }
     None
 }

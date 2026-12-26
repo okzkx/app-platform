@@ -5,8 +5,9 @@ pub mod prefs;
 pub mod process;
 
 pub use app::{
-    AppEntry, AppKind, AppReadmeAssetDto, AppReadmeDto, AppRegistryData, BuildConfig,
-    DetectedAppCandidate, FreshnessInfo, LaunchProfile, McpMeta, PeMetadata, WorkSet,
+    AppEntry, AppKind, AppReadmeAssetDto, AppReadmeDto, AppRegistryData, ArtifactCheckItem,
+    BuildConfig, BuildFreshnessStatus, DetectedAppCandidate, FreshnessInfo, LaunchProfile, McpMeta,
+    PeMetadata, WorkSet,
 };
 pub use prefs::{
     AppPreferences, DisplayRect, ExitProcessPolicy, MainView, McpDataDirMode, SafeWindowBounds,

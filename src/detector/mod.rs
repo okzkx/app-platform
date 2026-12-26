@@ -2,6 +2,7 @@
 //! 支持单个目录 / `.exe` / `.lnk` 精准识别与父目录批量扫描，严禁向目标目录写入任何私有文件。
 
 pub mod desktop_exe;
+pub mod freshness;
 pub mod source_exe;
 pub mod tauri_detect;
 

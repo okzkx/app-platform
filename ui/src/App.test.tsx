@@ -237,8 +237,38 @@ function createMockHarness(
     checkAppFreshness: vi.fn(async () => ({
       exeExists: true,
       sourceIsNewer: false,
-      hint: '最新',
+      hint: '当前 Release 构建已是最新版本，可直接启动或右侧直显。',
+      status: 'up_to_date' as const,
+      isSourceProject: true,
+      projectTech: 'Rust / Cargo',
+      releaseExists: true,
+      hasDebugOnly: false,
+      versionMismatch: false,
+      gitDirty: false,
+      artifacts: [],
     })),
+    checkAllFreshness: vi.fn(async () => ({})),
+    refreshAppAfterBuild: vi.fn(async (appId: string) => {
+      const target = registry.apps.find((a) => a.id === appId) ?? registry.apps[0];
+      return {
+        app: structuredClone(target),
+        registry: structuredClone(registry),
+        freshness: {
+          exeExists: true,
+          sourceIsNewer: false,
+          hint: '当前 Release 构建已是最新版本，可直接启动或右侧直显。',
+          status: 'up_to_date' as const,
+          isSourceProject: true,
+          projectTech: 'Tauri v2 + MCP',
+          releaseExists: true,
+          hasDebugOnly: false,
+          versionMismatch: false,
+          gitDirty: false,
+          artifacts: [],
+        },
+        targets: [],
+      };
+    }),
     startBuild: vi.fn(async (appId: string) => ({
       appId,
       state: 'running' as const,
