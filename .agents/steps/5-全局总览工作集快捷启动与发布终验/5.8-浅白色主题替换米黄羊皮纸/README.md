@@ -4,14 +4,14 @@ kind: segment
 id: "5.8"
 step: 5
 title: 浅白色主题替换米黄羊皮纸
-status: planned
-status_label: 待开工
+status: completed
+status_label: 收官
 summary: 把设置面板第三个主题从与暖纸过于相近的「米黄羊皮纸」替换为类似 Windows 11 清爽浅白风格的「浅白模式」，同步更新设置色卡、命令面板、状态栏与右侧 MCP 内嵌色板透传，同时兼容旧配置文件不报错、不越界改动外部兄弟仓库
 ---
 
 # 5.8 浅白色主题替换米黄羊皮纸
 
-> 状态：**⬜ 待开工**（2026-12-27 已立案）｜ 上级：[步骤 5：全局总览、工作集快捷启动与发布终验](../README.md)
+> 状态：**✅ 收官（2026-12-27 已完成验收）** ｜ 上级：[步骤 5：全局总览、工作集快捷启动与发布终验](../README.md)
 
 ## 计划
 
@@ -32,15 +32,19 @@ summary: 把设置面板第三个主题从与暖纸过于相近的「米黄羊�
 
 ## 结果
 
-尚未开工（2026-12-27 已立案）。
+已完成设置面板第三套外观主题的彻底替换：将与默认暖纸过于接近的「米黄羊皮纸」替换为清爽通透的「浅白模式」（`clean_white`），实现暖纸 / 深色 / 浅白三套色板高区分度并存，并打通旧配置兼容、命令面板、状态栏与右侧 SEP-1865 MCP 内嵌实时同步，全仓门禁、桌面增量 Release 构建与多视角高 DPI 真机审图全部通过：
+
+1. **前后端主题标识升级与旧配置兼容（`5.8.1`）**：Rust 端 `src/model/prefs.rs` 将 `ThemeId::WarmBeige` 升级为 `ThemeId::CleanWhite` 并通过 `#[serde(alias = "warm_beige")]` 兼容历史配置；前端 `ui/src/types.ts`、`ui/src/App.tsx`、`ui/src/paletteSearch.ts` 补齐 `normalizeThemeId()` 兜底、「浅白模式」标签与 `Ctrl+K` 浅白检索命令，同步更新 `AGENTS.md`、`README.md` 与 `docs/tauri-mcp-embed-guide.md`。
+2. **清爽浅白六级色板、设置三卡预览与 MCP 内嵌同步（`5.8.2`）**：按参考图取色重写 `ui/src/styles/theme.css`（顶栏/侧栏 `#f0f3f7`、主画布 `#f8f9fb`、浮卡/输入 `#ffffff`、抬升槽 `#eaeef4`、底栏 `#edf0f5`、细边 `#dce1e9`/`#e8ecf2`、主字 `#1a1d22`、冷中性阴影与冷钢蓝强调色 `#1f5fa6`），在 `ui/src/styles/shell.css` 精调浅白激活页签、侧栏选中行与排序浮层；升级 `SettingsPanel.tsx` 第三张迷你窗口预览卡，并在 `ui/src/mcp/hostContext.ts` 显式下发清爽浅白 SEP-1865 宿主变量使内嵌子应用同步变白不泛黄。
+3. **全仓门禁、审图微调与多视角真机终验（`5.8.3`）**：真机高 DPI 审图捕捉到第三卡描述末尾单字折行，精简为「清爽浅白配纯白浮卡」实现三卡单行等高对齐，并扩展 `scripts/verify-desktop.ps1` 默认视角纳入 `clean_white`。全仓验证全绿（`check:arch`、`typecheck`、Vitest 8 套件 34/34、`clippy` 0 警告、Rust 68/68），产出最新 `11.99 MB` Release `app-platform.exe`；10 次真机启动覆盖浅白 100% 工作台、浅白设置面板三卡同框、浅白 130% 缩放、浅白应用总览、暖纸/深色回归及旧 `"warm_beige"` 配置自动迁移，全部 `2335×1484` 审图达标且每次 `WM_CLOSE` 3 秒内 `ExitCode=0`、`0 leaked MCP procs` 退出。
 
 ## 任务与记录
 
 | 编号 | 打算做什么 | 结果 | 记录 |
 |---|---|---|---|
-| 5.8.1 | 升级前后端 `ThemeId` 为 `clean_white`（兼容旧值 `warm_beige`），同步状态栏、命令面板、工程文档口径与序列化/工具函数单测 | 尚未开工 | — |
-| 5.8.2 | 按参考图落地清爽浅白完整色板、设置面板第三张预览色卡与 SEP-1865 MCP 内嵌主题透传，核对浮层细节并补齐前端与桥接单测 | 尚未开工 | — |
-| 5.8.3 | 跑通全仓静态检查与测试门禁、增量 Release 构建及多视角高 DPI 真机截屏审图（含浅白/设置面板三卡对比/130%缩放/MCP内嵌与 `WM_CLOSE` 验退） | 尚未开工 | — |
+| 5.8.1 | 升级前后端 `ThemeId` 为 `clean_white`（兼容旧值 `warm_beige`），同步状态栏、命令面板、工程文档口径与序列化/工具函数单测 | 已完成 | `ba3f2c4`：Rust `ThemeId::CleanWhite`（带 `warm_beige` 别名）与前端 `normalizeThemeId`/命令面板/文档口径升级，前后端单测与 clippy 全绿 |
+| 5.8.2 | 按参考图落地清爽浅白完整色板、设置面板第三张预览色卡与 SEP-1865 MCP 内嵌主题透传，核对浮层细节并补齐前端与桥接单测 | 已完成 | `1819b9a`：六级冷雾浅白色板、`shell.css` 纯白浮层精调、设置三卡与 MCP 浅白透传落地，Vitest 34/34 与 `vite build` 全绿 |
+| 5.8.3 | 跑通全仓静态检查与测试门禁、增量 Release 构建及多视角高 DPI 真机截屏审图（含浅白/设置面板三卡对比/130%缩放/MCP内嵌与 `WM_CLOSE` 验退） | 已完成 | `407fa06`：修复第三预览卡描述单字折行、扩展 `verify-desktop.ps1` 浅白视角，完成 11.99 MB Release 构建与 10 次高 DPI 真机审图及 `WM_CLOSE` 全通 |
 
 ## 详细材料
 
