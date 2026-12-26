@@ -393,11 +393,15 @@ describe('App workbench shell', () => {
       expect(screen.getAllByText('bevy (ash_renderer)').length).toBeGreaterThan(0);
     });
 
-    // 打开右侧独立设置面板并核验 projects-mgr 同源三主题命名、深色切换与 120% 缩放
+    // 打开右侧独立设置面板并核验三套主题（暖纸浅色 / 深色模式 / 浅白模式）切换与 120% 缩放
     fireEvent.click(screen.getByRole('button', { name: '设置面板' }));
     expect(screen.getByRole('dialog', { name: '设置面板' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /暖纸浅色/ })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /米黄羊皮纸/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /浅白模式/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /浅白模式/ }));
+    expect(document.documentElement.dataset.theme).toBe('clean_white');
+    expect(screen.getByText('主题: 浅白模式')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('radio', { name: /深色模式/ }));
     expect(document.documentElement.dataset.theme).toBe('dark');

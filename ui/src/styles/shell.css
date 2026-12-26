@@ -358,6 +358,10 @@
   font-weight: 600;
 }
 
+.ap-root[data-theme='clean_white'] .ap-topic-tab.is-active {
+  background: var(--bg-surface);
+}
+
 .ap-root .ap-topic-tab-label {
   display: inline-flex;
   flex-direction: column;
@@ -598,6 +602,10 @@
 
 .ap-root[data-theme='dark'] .ap-sort-menu {
   background: var(--bg-card);
+}
+
+.ap-root[data-theme='clean_white'] .ap-sort-menu {
+  background: var(--bg-surface);
 }
 
 /* 分类筛选菜单须声明在 .ap-sort-menu 之后并提高特异性，防止被 216px 覆盖及左边缘裁切 */
@@ -915,6 +923,13 @@
   background: var(--pc-bg);
   border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.ap-root[data-theme='clean_white'] .ap-app-card.is-selected,
+.ap-root[data-theme='clean_white'] .ap-app-card.is-selected:hover,
+.ap-root[data-theme='clean_white'] .ap-app-card.is-selected:focus-within {
+  --pc-bg: color-mix(in srgb, var(--accent) 5%, var(--bg-surface));
+  background: var(--pc-bg);
 }
 
 .ap-root .ap-app-card.is-selected::before {
@@ -3227,6 +3242,11 @@
   background: color-mix(in srgb, var(--accent) 7%, var(--bg-canvas));
   border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.ap-root[data-theme='clean_white'] .ap-sb-manage-entry.is-active,
+.ap-root[data-theme='clean_white'] .ap-sb-manage-entry.is-active:hover {
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-surface));
 }
 
 .ap-root .ap-sb-manage-entry.is-active::before {

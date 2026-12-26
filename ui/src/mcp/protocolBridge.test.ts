@@ -7,7 +7,7 @@ import {
 } from './protocolBridge';
 
 describe('SEP-1865 MCP host bridge & theme sync', () => {
-  it('maps warm paper, dark, and parchment themes to standard SEP-1865 variables', () => {
+  it('maps warm paper, dark, and clean white themes to standard SEP-1865 variables', () => {
     const warm = buildMcpHostContext('light');
     expect(warm.theme).toBe('light');
     expect(warm.styles.variables['--color-background-primary']).toBe('#f8f4d8');
@@ -20,7 +20,10 @@ describe('SEP-1865 MCP host bridge & theme sync', () => {
 
     const cleanWhite = buildMcpHostContext('clean_white');
     expect(cleanWhite.theme).toBe('light');
-    expect(cleanWhite.styles.variables['--color-background-primary']).toBe('#fbf8ee');
+    expect(cleanWhite.styles.variables['--color-background-primary']).toBe('#f8f9fb');
+    expect(cleanWhite.styles.variables['--color-background-secondary']).toBe('#ffffff');
+    expect(cleanWhite.styles.variables['--color-background-tertiary']).toBe('#eaeef4');
+    expect(cleanWhite.styles.variables['--color-text-info']).toBe('#1f5fa6');
 
     const notif = buildHostContextChangedNotification('dark');
     expect(notif.method).toBe('ui/notifications/host-context-changed');
@@ -36,7 +39,7 @@ describe('SEP-1865 MCP host bridge & theme sync', () => {
     expect(warmNative.styles.variables['--color-background-primary']).toBe('#f8f4d8');
     expect(warmNative.styles.variables['--color-background-secondary']).toBe('');
     expect(buildMcpHostContext('dark', { preserveNativeSecondary: true }).styles.variables['--color-background-secondary']).toBe('');
-    expect(buildMcpHostContext('clean_white', { preserveNativeSecondary: true }).styles.variables['--color-background-secondary']).toBe('#fffdf7');
+    expect(buildMcpHostContext('clean_white', { preserveNativeSecondary: true }).styles.variables['--color-background-secondary']).toBe('#ffffff');
   });
 
   it('handles ui/initialize, tools/call, and notifications cleanly', async () => {
