@@ -466,19 +466,22 @@
 .ap-root .ap-sb-header {
   height: 36px;
   flex: none;
-  padding: 0 8px 0 10px;
+  padding: 0 7px 0 9px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   border-bottom: 1px solid var(--border-subtle);
+  position: relative;
+  z-index: 30;
 }
 
 .ap-root .ap-sb-title-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ap-root .ap-sb-title {
@@ -499,18 +502,20 @@
   background: var(--bg-canvas);
   border: 1px solid var(--border);
   color: var(--fg-secondary);
+  flex-shrink: 0;
 }
 
 .ap-root .ap-sb-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .ap-root .ap-sb-icon-btn {
   position: relative;
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
 }
 
 .ap-root .ap-sb-icon-btn.is-active {
@@ -528,21 +533,6 @@
   background: var(--accent);
 }
 
-.ap-root .ap-filter-menu {
-  width: 172px;
-}
-
-.ap-root .ap-filter-menu-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--fg-muted);
-}
-
-.ap-root .ap-filter-menu-num {
-  font-size: 10.5px;
-}
-
 .ap-root .ap-sb-active-filter {
   display: flex;
   align-items: center;
@@ -557,16 +547,16 @@
 
 .ap-root .ap-sb-sort-pill {
   height: 22px;
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-canvas);
   color: var(--fg-secondary);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -591,18 +581,52 @@
 
 .ap-root .ap-sort-menu {
   position: absolute;
-  top: 26px;
-  right: 0;
-  width: 224px;
+  top: calc(100% + 4px);
+  right: 8px;
+  width: 216px;
+  max-width: calc(100% - 16px);
   padding: 5px;
   border-radius: var(--radius-md);
-  background: var(--bg-card);
+  background: var(--bg-canvas);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-pop);
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.ap-root[data-theme='dark'] .ap-sort-menu {
+  background: var(--bg-card);
+}
+
+/* 分类筛选菜单须声明在 .ap-sort-menu 之后并提高特异性，防止被 216px 覆盖及左边缘裁切 */
+.ap-root .ap-sort-menu.ap-filter-menu {
+  width: 164px;
+  max-width: calc(100% - 16px);
+  left: 8px;
+  right: auto;
+}
+
+.ap-root .ap-filter-menu-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.ap-root .ap-filter-menu-num {
+  font-size: 10.5px;
+}
+
+.ap-root .ap-filter-menu-check {
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .ap-root .ap-sort-menu-label {
@@ -644,6 +668,7 @@
 
 .ap-root .ap-sort-item-text small {
   font-size: 10px;
+  font-weight: 400;
   color: var(--fg-muted);
   line-height: 1.25;
 }
@@ -654,6 +679,11 @@
 
 .ap-root .ap-sort-item.is-active {
   background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ap-root .ap-sort-item.is-active .ap-filter-menu-right {
   color: var(--accent);
 }
 
@@ -1436,12 +1466,26 @@
   min-width: 0;
 }
 
+.ap-root .ap-status-group > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.ap-root .ap-status-sep {
+  color: var(--fg-muted);
+  opacity: 0.65;
+  margin: 0 -4px;
+}
+
 .ap-root .ap-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   display: inline-block;
-  margin-right: 4px;
+  margin-right: 2px;
+  flex-shrink: 0;
   background: var(--st-muted);
 }
 
@@ -1693,11 +1737,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .ap-root .ap-sb-batch-bar {
-  margin: 0 10px 6px;
+  flex: none;
+  margin: 6px 6px 0;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));

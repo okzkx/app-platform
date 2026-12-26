@@ -919,4 +919,50 @@ describe('App workbench shell', () => {
       expect(sidebarTitles()[0]).toBe('bevy (ash_renderer)');
     });
   });
+
+  it('clamps sidebar filter popover inside header bounds on narrow widths and closes on Escape', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0, 'app_bevy', 'workbench');
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '分类筛选' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();
+    });
+
+    const header = document.querySelector('.ap-sb-header') as HTMLElement;
+    const filterBtn = screen.getByRole('button', { name: '分类筛选' });
+
+    // 模拟侧栏偏窄（240px）且筛选按钮右边缘仅距左侧 130px，按 164px 弹层宽度右对齐会得到 -34px，必须夹紧至 >= 8px
+    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 40,
+      left: 0,
+      top: 40,
+      right: 240,
+      bottom: 76,
+      width: 240,
+      height: 36,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(filterBtn, 'getBoundingClientRect').mockReturnValue({
+      x: 109,
+      y: 47,
+      left: 109,
+      top: 47,
+      right: 130,
+      bottom: 68,
+      width: 21,
+      height: 21,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.click(filterBtn);
+    const menu = screen.getByRole('menu', { name: '按类型筛选' });
+    expect(menu.style.left).toBe('8px');
+    expect(menu.style.right).toBe('auto');
+
+    // 按 Escape 关闭筛选浮层
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: '按类型筛选' })).not.toBeInTheDocument();
+  });
 });

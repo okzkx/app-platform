@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   SIDEBAR_SORT_OPTIONS,
   formatRelativeUsed,
@@ -133,23 +133,71 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const [sortOpen, setSortOpen] = useState(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(width);
-  const sortWrapRef = useRef<HTMLDivElement>(null);
-  const filterWrapRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const sortBtnRef = useRef<HTMLButtonElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+  const filterBtnRef = useRef<HTMLButtonElement>(null);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [filterMenuLeft, setFilterMenuLeft] = useState<number | null>(null);
 
   useEffect(() => {
     if (!sortOpen && !filterOpen) return;
     const onDocDown = (e: MouseEvent) => {
-      if (sortOpen && sortWrapRef.current && !sortWrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        sortOpen &&
+        !sortBtnRef.current?.contains(target) &&
+        !sortMenuRef.current?.contains(target)
+      ) {
         setSortOpen(false);
       }
-      if (filterOpen && filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) {
+      if (
+        filterOpen &&
+        !filterBtnRef.current?.contains(target) &&
+        !filterMenuRef.current?.contains(target)
+      ) {
+        setFilterOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSortOpen(false);
         setFilterOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [sortOpen, filterOpen]);
+
+  // 依据筛选按钮相对侧栏顶栏的实际坐标自动夹紧水平位置，避免侧栏偏窄或高缩放时左边缘被裁切
+  useLayoutEffect(() => {
+    if (!filterOpen) {
+      setFilterMenuLeft(null);
+      return;
+    }
+    const updatePosition = () => {
+      const header = headerRef.current;
+      const btn = filterBtnRef.current;
+      const menu = filterMenuRef.current;
+      if (!header || !btn || !menu) return;
+      const headerRect = header.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      if (headerRect.width <= 0) return;
+      const edgePad = 8;
+      const menuW = menu.offsetWidth || 164;
+      const desired = btnRect.right - headerRect.left - menuW;
+      const maxLeft = Math.max(edgePad, headerRect.width - menuW - edgePad);
+      setFilterMenuLeft(Math.round(Math.max(edgePad, Math.min(desired, maxLeft))));
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
+  }, [filterOpen, width]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -260,7 +308,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     <>
       <aside className="ap-sidebar" style={{ width }} aria-label="已聚合应用栏">
         {/* 紧凑侧栏标题栏（1:1 对齐 projects-mgr .pm-sb-header） */}
-        <div className="ap-sb-header">
+        <div className="ap-sb-header" ref={headerRef}>
           <div className="ap-sb-title-wrap">
             <span className="ap-sb-title">监控应用</span>
             <span className="ap-sb-count ap-mono">{apps.length}</span>
@@ -286,53 +334,25 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <IconSearch size={12} />
             </button>
 
-            <div className="ap-sort-wrap" ref={filterWrapRef}>
-              <button
-                type="button"
-                className={`ap-icon-btn ap-sb-icon-btn ${filterOpen || filter !== 'all' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setSortOpen(false);
-                  setFilterOpen((v) => !v);
-                }}
-                title={
-                  filter !== 'all'
-                    ? `当前分类筛选：${activeFilterOpt.label}（点击切换或清除）`
-                    : '按类型或状态筛选应用'
-                }
-                aria-label="分类筛选"
-                aria-expanded={filterOpen}
-              >
-                <IconFilter size={12} />
-                {filter !== 'all' && <span className="ap-sb-action-dot" aria-hidden="true" />}
-              </button>
-              {filterOpen && (
-                <div className="ap-sort-menu ap-filter-menu" role="menu" aria-label="按类型筛选">
-                  <div className="ap-sort-menu-label">分类筛选</div>
-                  {FILTER_OPTIONS.map((opt) => {
-                    const num = counts[opt.id as keyof typeof counts] ?? 0;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={filter === opt.id}
-                        className={`ap-sort-item ${filter === opt.id ? 'is-active' : ''}`}
-                        onClick={() => {
-                          onChangeFilter(opt.id);
-                          setFilterOpen(false);
-                        }}
-                      >
-                        <span>{opt.label}</span>
-                        <span className="ap-filter-menu-right">
-                          <span className="ap-mono ap-filter-menu-num">{num}</span>
-                          {filter === opt.id && <IconCheck size={11} />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <button
+              ref={filterBtnRef}
+              type="button"
+              className={`ap-icon-btn ap-sb-icon-btn ${filterOpen || filter !== 'all' ? 'is-active' : ''}`}
+              onClick={() => {
+                setSortOpen(false);
+                setFilterOpen((v) => !v);
+              }}
+              title={
+                filter !== 'all'
+                  ? `当前分类筛选：${activeFilterOpt.label}（点击切换或清除）`
+                  : '按类型或状态筛选应用'
+              }
+              aria-label="分类筛选"
+              aria-expanded={filterOpen}
+            >
+              <IconFilter size={12} />
+              {filter !== 'all' && <span className="ap-sb-action-dot" aria-hidden="true" />}
+            </button>
 
             <button
               type="button"
@@ -343,48 +363,90 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             >
               <IconPlus size={12} />
             </button>
-            <div className="ap-sort-wrap" ref={sortWrapRef}>
-              <button
-                type="button"
-                className={`ap-sb-sort-pill ${sortOpen || sort !== 'default' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setFilterOpen(false);
-                  setSortOpen((v) => !v);
-                }}
-                title={`当前排序：${activeSortOpt.label}（点击切换，收藏置顶始终排在最前）`}
-                aria-label={`排序方式：${activeSortOpt.label}`}
-                aria-expanded={sortOpen}
-              >
-                <IconSort size={11} />
-                <span>{activeSortOpt.shortLabel}</span>
-              </button>
-              {sortOpen && (
-                <div className="ap-sort-menu" role="menu" aria-label="应用排序">
-                  <div className="ap-sort-menu-label">排序方式 · 收藏置顶优先</div>
-                  {SIDEBAR_SORT_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={sort === opt.id}
-                      className={`ap-sort-item ${sort === opt.id ? 'is-active' : ''}`}
-                      title={opt.desc}
-                      onClick={() => {
-                        onChangeSort(opt.id);
-                        setSortOpen(false);
-                      }}
-                    >
-                      <span className="ap-sort-item-text">
-                        <strong>{opt.label}</strong>
-                        <small>{opt.desc}</small>
-                      </span>
-                      {sort === opt.id && <IconCheck size={11} />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+
+            <button
+              ref={sortBtnRef}
+              type="button"
+              className={`ap-sb-sort-pill ${sortOpen || sort !== 'default' ? 'is-active' : ''}`}
+              onClick={() => {
+                setFilterOpen(false);
+                setSortOpen((v) => !v);
+              }}
+              title={`当前排序：${activeSortOpt.label}（点击切换，收藏置顶始终排在最前）`}
+              aria-label={`排序方式：${activeSortOpt.label}`}
+              aria-expanded={sortOpen}
+            >
+              <IconSort size={11} />
+              <span>{activeSortOpt.shortLabel}</span>
+            </button>
           </div>
+
+          {filterOpen && (
+            <div
+              ref={filterMenuRef}
+              className="ap-sort-menu ap-filter-menu"
+              style={filterMenuLeft !== null ? { left: filterMenuLeft, right: 'auto' } : undefined}
+              role="menu"
+              aria-label="按类型筛选"
+            >
+              <div className="ap-sort-menu-label">分类筛选</div>
+              {FILTER_OPTIONS.map((opt) => {
+                const num = counts[opt.id as keyof typeof counts] ?? 0;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={filter === opt.id}
+                    className={`ap-sort-item ${filter === opt.id ? 'is-active' : ''}`}
+                    onClick={() => {
+                      onChangeFilter(opt.id);
+                      setFilterOpen(false);
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    <span className="ap-filter-menu-right">
+                      <span className="ap-mono ap-filter-menu-num">{num}</span>
+                      <span className="ap-filter-menu-check" aria-hidden="true">
+                        {filter === opt.id && <IconCheck size={11} />}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {sortOpen && (
+            <div
+              ref={sortMenuRef}
+              className="ap-sort-menu"
+              role="menu"
+              aria-label="应用排序"
+            >
+              <div className="ap-sort-menu-label">排序方式 · 收藏置顶优先</div>
+              {SIDEBAR_SORT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={sort === opt.id}
+                  className={`ap-sort-item ${sort === opt.id ? 'is-active' : ''}`}
+                  title={opt.desc}
+                  onClick={() => {
+                    onChangeSort(opt.id);
+                    setSortOpen(false);
+                  }}
+                >
+                  <span className="ap-sort-item-text">
+                    <strong>{opt.label}</strong>
+                    <small>{opt.desc}</small>
+                  </span>
+                  {sort === opt.id && <IconCheck size={11} />}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* 左侧最上方固定「应用管理」总入口：支持不选择任何应用直接管理全部清册 */}

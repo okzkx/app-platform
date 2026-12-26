@@ -85,9 +85,14 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           内嵌活跃 <strong className="ap-mono">{embeddedApps}</strong>
         </span>
         {totalProcesses > 0 && (
-          <span className="ap-mono">
-            {totalProcesses} 进程 · {formatMemoryMb(totalMemoryBytes)}
-          </span>
+          <>
+            <span className="ap-status-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="ap-mono">
+              {totalProcesses} 进程 · {formatMemoryMb(totalMemoryBytes)}
+            </span>
+          </>
         )}
       </div>
       <div className="ap-status-group ap-mono" style={{ fontSize: 11, color: 'var(--fg-secondary)' }}>
