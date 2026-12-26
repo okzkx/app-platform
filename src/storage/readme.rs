@@ -16,6 +16,259 @@ pub const MAX_README_BYTES: usize = 512 * 1024;
 /// 单个内联图片最大字节数（4 MiB）。
 pub const MAX_README_ASSET_BYTES: usize = 4 * 1024 * 1024;
 
+/// 只读提取应用根目录（及可选兜底目录）README 的一级标题（`# ...` 或 Setext `===`），
+/// 自动剥离 YAML Frontmatter、HTML 注释、图片徽章/Markdown 链接与装饰标记。
+pub fn extract_readme_title(root_path: &Path, fallback_root: Option<&Path>) -> Option<String> {
+    let dto = read_app_readme(root_path, fallback_root);
+    if !dto.found || dto.content.trim().is_empty() {
+        return None;
+    }
+    extract_h1_from_readme_text(&dto.content, dto.is_plain_text)
+}
+
+/// 按统一命名口径推导应用显示名：优先 README 一级标题，无则取主 `.exe` 文件名（去后缀），
+/// 两者均缺失时才回退传入标签或目录名。
+pub fn resolve_preferred_app_name(
+    root_path: &Path,
+    fallback_root: Option<&Path>,
+    primary_exe: Option<&Path>,
+    fallback_label: Option<&str>,
+) -> String {
+    if let Some(name) = resolve_readme_or_exe_name(root_path, fallback_root, primary_exe) {
+        return name;
+    }
+    if let Some(fb) = fallback_label.map(str::trim).filter(|s| !s.is_empty()) {
+        return fb.to_string();
+    }
+    root_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("App")
+        .to_string()
+}
+
+/// 仅按「README 标题 → 主 `.exe` 文件名」两级规则解析应用名；两者皆无时返回 `None`（供已有清册安全自动升级）。
+pub fn resolve_readme_or_exe_name(
+    root_path: &Path,
+    fallback_root: Option<&Path>,
+    primary_exe: Option<&Path>,
+) -> Option<String> {
+    if let Some(title) = extract_readme_title(root_path, fallback_root) {
+        return Some(title);
+    }
+    primary_exe
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        })
+        .and_then(|p| p.file_stem())
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+/// 从 README 正文提取首个有效一级标题并清洗内联 Markdown 语法。
+pub fn extract_h1_from_readme_text(content: &str, is_plain_text: bool) -> Option<String> {
+    let text = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0usize;
+
+    // 跳过开头的空行
+    while i < lines.len() && lines[i].trim().is_empty() {
+        i += 1;
+    }
+
+    // 跳过开头可选 YAML Frontmatter (`--- ... ---`)
+    if i < lines.len() && lines[i].trim() == "---" {
+        let mut j = i + 1;
+        while j < lines.len() {
+            let t = lines[j].trim();
+            if t == "---" || t == "..." {
+                i = j + 1;
+                break;
+            }
+            j += 1;
+        }
+    }
+
+    if is_plain_text {
+        for line in &lines[i..] {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                return clean_heading_text(trimmed);
+            }
+        }
+        return None;
+    }
+
+    let mut in_fence = false;
+    let mut in_html_comment = false;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if in_html_comment {
+            if trimmed.contains("-->") {
+                in_html_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("<!--") {
+            if !trimmed.contains("-->") {
+                in_html_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            i += 1;
+            continue;
+        }
+        if in_fence || trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        // ATX 一级标题：`# 标题`（严格不匹配 `##`）
+        if let Some(rest) = trimmed.strip_prefix('#')
+            && !rest.starts_with('#')
+            && rest.starts_with([' ', '\t'])
+        {
+            let without_closing = rest.trim().trim_end_matches('#').trim();
+            if let Some(cleaned) = clean_heading_text(without_closing) {
+                return Some(cleaned);
+            }
+        }
+
+        // Setext 一级标题：正文行 + `===`
+        if i + 1 < lines.len() {
+            let next_trim = lines[i + 1].trim();
+            if next_trim.len() >= 3 && next_trim.chars().all(|c| c == '=')
+                && let Some(cleaned) = clean_heading_text(trimmed)
+            {
+                return Some(cleaned);
+            }
+        }
+
+        i += 1;
+    }
+
+    None
+}
+
+fn clean_heading_text(raw: &str) -> Option<String> {
+    // 1. 剥离嵌套图片链接 [![alt](img)](url) -> alt，与普通图片 ![alt](img) -> alt，以及链接 [text](url) -> text
+    let mut s = raw.to_string();
+    s = unwrap_markdown_links_and_images(&s);
+    // 2. 去掉内联 HTML 标签
+    s = strip_html_tags(&s);
+    // 3. 去掉行内反引号与星号强调（保留下划线，避免误伤 ash_renderer 等标识符）
+    s = s.replace(['`', '*'], "");
+    // 4. 合并多余空白并裁边
+    let collapsed: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // 避免把超长整句标题直接塞进窄侧栏，按字符边界温和截断
+    let capped: String = trimmed.chars().take(60).collect();
+    Some(capped.trim().to_string())
+}
+
+fn unwrap_markdown_links_and_images(input: &str) -> String {
+    let mut current = input.to_string();
+    // 最多展开 3 层（足以处理 [![alt](img)](url)）
+    for _ in 0..3 {
+        let mut out = String::with_capacity(current.len());
+        let bytes = current.as_bytes();
+        let mut i = 0usize;
+        let mut changed = false;
+        while i < bytes.len() {
+            let is_img = bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[';
+            let is_link = bytes[i] == b'[';
+            if is_img || is_link {
+                let open_bracket = if is_img { i + 1 } else { i };
+                if let Some((label, after_paren)) =
+                    find_markdown_bracket_paren(&current, open_bracket)
+                {
+                    out.push_str(label);
+                    i = after_paren;
+                    changed = true;
+                    continue;
+                }
+            }
+            let ch = current[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        current = out;
+        if !changed {
+            break;
+        }
+    }
+    current
+}
+
+fn find_markdown_bracket_paren(s: &str, open_bracket: usize) -> Option<(&str, usize)> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open_bracket;
+    let mut close_bracket = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => depth += 1,
+            b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close_bracket = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let cb = close_bracket?;
+    if cb + 1 >= bytes.len() || bytes[cb + 1] != b'(' {
+        return None;
+    }
+    let mut p_depth = 0usize;
+    let mut j = cb + 1;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'(' => p_depth += 1,
+            b')' => {
+                p_depth = p_depth.saturating_sub(1);
+                if p_depth == 0 {
+                    return Some((&s[open_bracket + 1..cb], j + 1));
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+fn strip_html_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// 按优先级只读查找并读取应用根目录（及可选兜底根目录）下的 README 文档。
 pub fn read_app_readme(root_path: &Path, fallback_root: Option<&Path>) -> AppReadmeDto {
     let primary_dir = resolve_base_dir(root_path);
@@ -402,5 +655,32 @@ mod tests {
         // 外链与非法格式必须拒绝
         assert!(read_app_readme_asset(&app_dir, None, "https://example.com/a.png").is_err());
         assert!(read_app_readme_asset(&app_dir, None, "./assets/run.exe").is_err());
+    }
+
+    #[test]
+    fn extracts_readme_h1_title_and_falls_back_to_exe_stem() {
+        let tmp = TempDir::new().unwrap();
+        let app1 = tmp.path().join("projects-mgr");
+        fs::create_dir_all(&app1).unwrap();
+        fs::write(app1.join("README.md"), "\u{feff}# 开发平台\n\n> 简介").unwrap();
+        assert_eq!(extract_readme_title(&app1, None).as_deref(), Some("开发平台"));
+        assert_eq!(
+            resolve_preferred_app_name(&app1, None, Some(Path::new("projects-mgr.exe")), Some("fallback")),
+            "开发平台"
+        );
+
+        // 嵌套图片徽章标题与 YAML Frontmatter
+        let badge_md = "---\ntitle: ignore\n---\n\n# [![Bevy](https://bevy.org/logo.svg)](https://bevy.org)\n";
+        assert_eq!(extract_h1_from_readme_text(badge_md, false).as_deref(), Some("Bevy"));
+
+        // 无 README 时优先取主 exe 文件名而非英文目录名
+        let app2 = tmp.path().join("some-english-folder");
+        fs::create_dir_all(&app2).unwrap();
+        let exe2 = app2.join("ash_renderer.exe");
+        fs::write(&exe2, b"MZ").unwrap();
+        assert_eq!(
+            resolve_preferred_app_name(&app2, None, Some(&exe2), Some("some-english-folder")),
+            "ash_renderer"
+        );
     }
 }

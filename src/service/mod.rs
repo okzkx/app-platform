@@ -32,7 +32,7 @@ use crate::process::{
 };
 use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
-    path_compare_key, read_app_readme, read_app_readme_asset,
+    path_compare_key, read_app_readme, read_app_readme_asset, resolve_readme_or_exe_name,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -539,6 +539,29 @@ impl AppPlatformService {
 
             let root_path = Path::new(&app.root_path);
             if root_path.is_dir() {
+                // 若用户尚未手动自定义别名（name == original_name），同步采用「README 标题 -> 主 .exe 名」命名规则
+                let fallback_plugin = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+                let primary_exe_str = effective_icon_source(app);
+                let primary_exe_opt = if primary_exe_str.trim().is_empty() {
+                    None
+                } else {
+                    Some(Path::new(&primary_exe_str))
+                };
+                if let Some(preferred_name) =
+                    resolve_readme_or_exe_name(root_path, fallback_plugin, primary_exe_opt)
+                {
+                    let user_kept_default =
+                        app.name == app.original_name || app.original_name.trim().is_empty();
+                    if user_kept_default && app.name != preferred_name {
+                        app.name = preferred_name.clone();
+                        app.original_name = preferred_name;
+                        dirty = true;
+                    } else if app.original_name != preferred_name {
+                        app.original_name = preferred_name;
+                        dirty = true;
+                    }
+                }
+
                 let need_infer = match app.build_config.as_ref() {
                     None => true,
                     Some(cfg) => should_upgrade_legacy_build_config(root_path, app.kind, cfg),
@@ -754,9 +777,13 @@ impl AppPlatformService {
         };
         let cand = self.detect_single_path(&probe_path)?;
         let mut refreshed = candidate_to_entry(&cand, Some(&old.group));
-        // 保留用户个性化字段（ID、别名、分组、标签、备注、置顶、已有自定义启动方案）
+        // 保留用户个性化字段（ID、分组、标签、备注、置顶、已有自定义启动方案）；
+        // 仅当用户手动改过别名（name != original_name）时保留旧别名，否则同步最新的 README 标题 / EXE 名
+        let user_renamed = !old.original_name.trim().is_empty() && old.name != old.original_name;
         refreshed.id = old.id;
-        refreshed.name = old.name;
+        if user_renamed {
+            refreshed.name = old.name;
+        }
         refreshed.group = old.group;
         refreshed.tags = old.tags;
         refreshed.note = old.note;
@@ -1115,6 +1142,24 @@ impl AppPlatformService {
             );
             if meta.icon_data_url.is_some() || meta.file_version.is_some() {
                 updated.pe_meta = meta;
+            }
+
+            // 构建后如尚未自定义别名，也顺带同步 README 标题或新编出的 .exe 文件名
+            let fallback_plugin = updated.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+            let exe_opt = if icon_target.trim().is_empty() {
+                None
+            } else {
+                Some(Path::new(&icon_target))
+            };
+            if let Some(preferred_name) =
+                resolve_readme_or_exe_name(root_dir, fallback_plugin, exe_opt)
+            {
+                let user_kept_default = updated.name == updated.original_name
+                    || updated.original_name.trim().is_empty();
+                if user_kept_default {
+                    updated.name = preferred_name.clone();
+                }
+                updated.original_name = preferred_name;
             }
         }
 
@@ -1632,5 +1677,58 @@ mod tests {
                 .and_then(|m| m.standalone_exe.as_deref())
                 .is_some_and(|p| p.ends_with("demo-dual.exe"))
         );
+    }
+
+    #[test]
+    fn prefers_readme_title_over_folder_name_and_respects_custom_alias() {
+        let state_tmp = TempDir::new().unwrap();
+        let ws_tmp = TempDir::new().unwrap();
+
+        // 1. 有 README 时取 README 一级标题，而非英文目录名或 plugin.json 英文名
+        let proj_dir = ws_tmp.path().join("projects-mgr");
+        std::fs::create_dir_all(proj_dir.join("src-tauri")).unwrap();
+        std::fs::write(
+            proj_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"projects-mgr":{"command":"./target/release/projects-mgr-mcp.exe","args":[]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(proj_dir.join("plugin.json"), r#"{"id":"pm","name":"projects-mgr"}"#).unwrap();
+        std::fs::write(proj_dir.join("README.md"), "# 开发平台\n\n> 多项目工作台\n").unwrap();
+
+        // 2. 无 README 时取主 .exe 名而非英文目录名
+        let src_dir = ws_tmp.path().join("english-folder");
+        std::fs::create_dir_all(src_dir.join("target/release")).unwrap();
+        std::fs::write(src_dir.join("Cargo.toml"), "[package]\nname = \"ash_renderer\"\n").unwrap();
+        std::fs::write(src_dir.join("target/release/ash_renderer.exe"), b"MZ").unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let a1 = svc.add_app_from_path(&proj_dir.to_string_lossy(), None, None).unwrap();
+        assert_eq!(a1.app.name, "开发平台");
+        assert_eq!(a1.app.original_name, "开发平台");
+
+        let a2 = svc.add_app_from_path(&src_dir.to_string_lossy(), None, None).unwrap();
+        assert_eq!(a2.app.name, "ash_renderer");
+
+        // 3. 当 README 标题更新后，未自定义别名的应用在 bootstrap 自动同步新标题
+        std::fs::write(proj_dir.join("README.md"), "# 项目开发台\n\n> 新简介\n").unwrap();
+        let boot1 = svc.bootstrap().unwrap();
+        let found1 = boot1.registry.apps.iter().find(|a| a.id == a1.app.id).unwrap();
+        assert_eq!(found1.name, "项目开发台");
+        assert_eq!(found1.original_name, "项目开发台");
+
+        // 4. 若用户手动修改了别名，bootstrap 保留用户自定义别名不被覆盖
+        let mut custom = found1.clone();
+        custom.name = "我的专属工作台".to_string();
+        svc.update_app(custom).unwrap();
+        std::fs::write(proj_dir.join("README.md"), "# 开发平台\n").unwrap();
+        let boot2 = svc.bootstrap().unwrap();
+        let found2 = boot2.registry.apps.iter().find(|a| a.id == a1.app.id).unwrap();
+        assert_eq!(found2.name, "我的专属工作台");
+        assert_eq!(found2.original_name, "开发平台");
     }
 }

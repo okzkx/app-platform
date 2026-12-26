@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::model::{AppKind, DetectedAppCandidate};
-use crate::storage::{normalize_path_str, path_compare_key};
+use crate::storage::{normalize_path_str, path_compare_key, resolve_preferred_app_name};
 
 const NOISE_PREFIXES: &[&str] = &[
     "uninstall",
@@ -47,21 +47,12 @@ pub fn detect_desktop_dir(dir: &Path) -> Option<DetectedAppCandidate> {
     let candidates = scan_desktop_exes(dir);
     let primary = candidates.first()?.clone();
 
-    let dir_name = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("App")
-        .to_string();
     let exe_stem = Path::new(&primary)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or(&dir_name)
+        .unwrap_or("App")
         .to_string();
-    let suggested_name = if exe_stem.len() >= 2 {
-        exe_stem.clone()
-    } else {
-        dir_name
-    };
+    let suggested_name = resolve_preferred_app_name(dir, None, Some(Path::new(&primary)), None);
 
     let filtered_note = if candidates.len() > 1 {
         format!(

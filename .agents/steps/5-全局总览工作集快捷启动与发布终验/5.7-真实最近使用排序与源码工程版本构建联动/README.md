@@ -6,7 +6,7 @@ step: 5
 title: 真实最近使用排序与源码工程版本构建联动
 status: planned
 status_label: 待开工
-summary: 把「最近使用」排序严格收口为真正点开使用（启动、唤出、右侧直显、重启与工作集拉起）而不再把点击查看介绍算作使用，并为所有有源码的工程（含 Tauri 双宿 MCP、Tauri 源码、Rust/Cargo 等）提供最新版本与未构建 Release 感知、智能构建指令及一键构建刷新闭环
+summary: 把「最近使用」排序严格收口为真正点开使用（查看介绍不再计入），为全部带源码工程补齐最新版本与未构建 Release 感知及一键构建闭环，并将应用显示名统一优先取 README 简短中文标题（无则取主 exe 名）同时规范化更新本机各聚合应用 README
 ---
 
 # 5.7 真实最近使用排序与源码工程版本构建联动
@@ -22,7 +22,8 @@ summary: 把「最近使用」排序严格收口为真正点开使用（启动�
 1. **真实「最近使用」口径全链路收口（`5.7.1`）**：移除仅点击查看应用介绍（`handleSelectAppIntro`）时写入最近使用时间的逻辑；把「真正点开使用」统一收口到启动/启动方案/另开独立窗、唤出已运行窗口、进入或重入右侧直显画布、重启应用与工作集批量启动，确保前端实时重排与后端清册持久化完全一致，并同步更正排序文案说明。
 2. **源码工程版本新鲜度与智能构建指令纯 Rust 底座（`5.7.2`）**：把源码工程识别范围从 `source_exe`/`tauri_source` 扩展覆盖到带源码的 `tauri_mcp`（如含 `src-tauri/tauri.conf.json`、`Cargo.toml` 或可构建 `package.json` 的双宿 Tauri 与 Node MCP 工程）；升级 `FreshnessInfo` 精确区分「已是最新 / 源码已更新 / 未构建 Release（含仅有 Debug 或双宿缺少桌面/MCP 二进制）」，结合源码文件修改时间、仅源码路径 Git HEAD 提交时间与脏文件、以及声明版本号对比 PE 文件版本给出明确原因与最新变动文件；智能推断贴合各工程与本机 Windows 环境的构建指令（优先 `scripts/build-release.ps1` 并自动兼容 `pwsh`/`powershell` 回退，其次按实际 `package.json` 脚本选 `tauri:build` / `tauri -- build` / `build:ui` / `cargo build --release` / `dotnet build -c Release` 等），并在构建完成后自动刷新产物目标、独立窗入口与 PE 信息，另提供批量新鲜度查询接口。
 3. **前端源码构建状态醒目可见与一键构建闭环（`5.7.3`）**：在应用指挥卡头部与默认「应用介绍」页直接呈现源码构建状态胶囊及过期/缺 Release 提醒条（含最新变动文件或缺失产物明细）与「一键构建 Release / 重新构建 / 取消构建」按钮，点构建自动切到实时日志并在构建成功后自动刷新目标与状态；在「配置」页与「编辑应用」弹窗向全部源码工程（含 `tauri_mcp`）开放构建指令可视化展示、复制、编辑与恢复推荐；在左侧监控栏卡片、右键菜单与总览页补充轻量构建状态提示与快捷构建入口。
-4. **自动化测试、Release 构建与多视角真机终验（`5.7.4`）**：补齐纯 Rust 单元/集成测试与前端 Vitest 用例，跑通 `check:arch`、`typecheck`、`test`、`clippy`、`cargo test` 与增量 Release 构建，实跑编译后的 `app-platform.exe` 完成多视角截屏审图与 `WM_CLOSE` 零残留退出验收。
+4. **应用名统一取 README 标题并批量规范各聚合应用 README（`5.7.4`）**：在 `src/storage/readme.rs` 实现 `extract_readme_title` 与「README 一级标题 → 主 `.exe` 文件名 → 兜底标签」统一命名规则，接入全部三类四态探测器并在 `bootstrap` / `redetect_app` / `refresh_app_after_build` 中自动同步未自定义别名的历史条目（保留用户手动别名）；同步将本仓及本机当前聚合的 7 个应用（`projects-mgr`、`agy-art-studio`、`game-platform`、`render-cat`、`win-software-mgr`、`agy-scenes`、`bevy`）的 `README.md` 按统一格式更新为简短中文标题并逐仓提交。
+5. **自动化测试、Release 构建与多视角真机终验（`5.7.5`）**：补齐纯 Rust 单元/集成测试与前端 Vitest 用例，跑通 `check:arch`、`typecheck`、`test`、`clippy`、`cargo test` 与增量 Release 构建，实跑编译后的 `app-platform.exe` 完成多视角截屏审图与 `WM_CLOSE` 零残留退出验收。
 
 ### 明确不碰什么
 
@@ -41,7 +42,8 @@ summary: 把「最近使用」排序严格收口为真正点开使用（启动�
 | 5.7.1 | 修正「最近使用」排序口径：剥离点击查看介绍的计时写入，全链路统一仅在真实启动、唤出、右侧直显、重启与工作集启动时实时刷新并落盘 | 尚未开工 | 待施工 |
 | 5.7.2 | 升级纯 Rust 源码版本感知与智能构建指令引擎：覆盖 Tauri+MCP/Tauri 源码/源码 EXE 等全部源码工程，精准识别未构建 Release 与版本/源码过期、适配 Windows PowerShell/pwsh 与构建后自动刷新目标 | 尚未开工 | 待施工 |
 | 5.7.3 | 落地前端源码构建状态直显与一键构建交互：默认介绍页与头部直接显示构建状态/缺失项/变动文件与构建按钮，开放全源码工程构建指令编辑与复制，补齐侧栏与右键快捷构建联动 | 尚未开工 | 待施工 |
-| 5.7.4 | 补齐前后端自动化测试、完成全仓门禁、增量 Release 打包及多视角真机截屏审图与 `WM_CLOSE` 零残留终验 | 尚未开工 | 待施工 |
+| 5.7.4 | 落地「README 标题优先、无则取主 .exe 名」应用命名规则并自动同步未自定义别名的清册项，按统一格式将本仓及当前 7 个聚合应用 README 标题更新为简短中文并提交 | 尚未开工 | 待施工 |
+| 5.7.5 | 补齐前后端自动化测试、完成全仓门禁、增量 Release 打包及多视角真机截屏审图与 `WM_CLOSE` 零残留终验 | 尚未开工 | 待施工 |
 
 ## 详细材料
 

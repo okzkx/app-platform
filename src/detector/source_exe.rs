@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     AppKind, BuildConfig, BuildFreshnessStatus, DetectedAppCandidate, FreshnessInfo,
 };
-use crate::storage::{normalize_path_str, path_compare_key};
+use crate::storage::{normalize_path_str, path_compare_key, resolve_preferred_app_name};
 
 /// 源码工程发现的单个可执行构建目标明细。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,23 +41,12 @@ pub fn detect_source_exe(dir: &Path) -> Option<DetectedAppCandidate> {
     let targets = discover_source_targets(dir);
     let candidate_exes: Vec<String> = targets.iter().map(|t| t.exe_path.clone()).collect();
     let primary_exe = candidate_exes.first().cloned();
-    let dir_name = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("SourceApp")
-        .to_string();
-
-    let suggested_name = primary_exe
-        .as_deref()
-        .and_then(|p| Path::new(p).file_stem().and_then(|s| s.to_str()))
-        .map(|stem| {
-            if dir_name.eq_ignore_ascii_case(stem) {
-                dir_name.clone()
-            } else {
-                format!("{dir_name} ({stem})")
-            }
-        })
-        .unwrap_or(dir_name);
+    let suggested_name = resolve_preferred_app_name(
+        dir,
+        None,
+        primary_exe.as_deref().map(Path::new),
+        None,
+    );
 
     let entry_path = primary_exe.clone().unwrap_or_else(|| root_norm.clone());
     let build_config = primary_exe

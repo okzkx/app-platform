@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::detector::freshness::{has_tauri_conf, infer_recommended_build_config};
 use crate::detector::source_exe::discover_source_exes;
 use crate::model::{AppKind, DetectedAppCandidate, McpMeta};
-use crate::storage::normalize_path_str;
+use crate::storage::{normalize_path_str, resolve_preferred_app_name};
 
 /// 探测是否包含有效 `mcp_config.json`（SEP-1865 MCP App 协议入口）。
 pub fn detect_tauri_mcp(dir: &Path) -> Option<DetectedAppCandidate> {
@@ -38,16 +38,6 @@ pub fn detect_tauri_mcp(dir: &Path) -> Option<DetectedAppCandidate> {
 
     let (plugin_id, plugin_name) = read_plugin_json_meta(dir);
     let tauri_name = read_tauri_product_name(dir);
-    let dir_name = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(server_name)
-        .to_string();
-    let suggested_name = plugin_name
-        .or(tauri_name)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(dir_name);
-
     let root_norm = normalize_path_str(dir);
     let all_exes = discover_source_exes(dir);
     // 排除 *-mcp.exe，挑出桌面独立启动 .exe（供顶沿「另开原生独立窗」按钮使用）
@@ -58,6 +48,16 @@ pub fn detect_tauri_mcp(dir: &Path) -> Option<DetectedAppCandidate> {
             !lower.ends_with("-mcp.exe") && !lower.contains("mcp.exe")
         })
         .cloned();
+    let fallback_label = plugin_name
+        .or(tauri_name)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| Some(server_name.clone()));
+    let suggested_name = resolve_preferred_app_name(
+        dir,
+        None,
+        standalone_exe.as_deref().or(all_exes.first().map(String::as_str)).map(Path::new),
+        fallback_label.as_deref(),
+    );
 
     let has_tauri = has_tauri_conf(dir);
     let reason = if has_tauri {
@@ -96,11 +96,6 @@ pub fn detect_tauri_source(dir: &Path) -> Option<DetectedAppCandidate> {
     }
 
     let root_norm = normalize_path_str(dir);
-    let suggested_name = read_tauri_product_name(dir)
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| dir.file_name().and_then(|n| n.to_str()).map(ToString::to_string))
-        .unwrap_or_else(|| "Tauri App".to_string());
-
     let candidate_exes = discover_source_exes(dir);
     let build_config = infer_recommended_build_config(
         dir,
@@ -111,6 +106,13 @@ pub fn detect_tauri_source(dir: &Path) -> Option<DetectedAppCandidate> {
         .first()
         .cloned()
         .unwrap_or_else(|| root_norm.clone());
+    let tauri_name = read_tauri_product_name(dir).filter(|s| !s.trim().is_empty());
+    let suggested_name = resolve_preferred_app_name(
+        dir,
+        None,
+        candidate_exes.first().map(Path::new),
+        tauri_name.as_deref(),
+    );
 
     let reason = if candidate_exes.is_empty() {
         "检测到 Tauri 源码工程（未接 MCP，暂未找到已编译 .exe；可独立构建或按指南接入右侧内嵌）".to_string()
