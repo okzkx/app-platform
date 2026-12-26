@@ -1791,6 +1791,28 @@ fn build_rs_embeds_mcp_html(root_dir: &Path) -> bool {
     lower.contains("dist-mcp") || lower.contains("agy-app.html")
 }
 
+/// 检测 `build.rs` 是否在编译期把 `games/` 嵌入 Rust 二进制；
+/// 若未嵌入（如 `game-platform` 已解耦为运行时动态资产目录），则改 `games/**` 不应触发平台待构建提醒。
+fn build_rs_embeds_games(root_dir: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(root_dir.join("build.rs")) else {
+        return false;
+    };
+    raw.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            return false;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        lower.contains("rerun-if-changed=games") || lower.contains("embedded_builtin_files")
+    })
+}
+
+fn is_games_rel_path(rel_path: &str) -> bool {
+    let norm = rel_path.replace('\\', "/");
+    let lower = norm.trim_start_matches("./").to_ascii_lowercase();
+    lower == "games" || lower.starts_with("games/")
+}
+
 fn find_existing_web_bundle(root_dir: &Path) -> Option<PathBuf> {
     let candidates = [
         root_dir.join("dist").join("index.html"),
@@ -2147,8 +2169,12 @@ fn scan_source_scopes(root_dir: &Path) -> SourceScopeTimes {
         "server",
         "include",
     ];
+    let embeds_games = build_rs_embeds_games(root_dir);
     let mut visited = 0usize;
     for rel_dir in WATCH_DIRS {
+        if *rel_dir == "games" && !embeds_games {
+            continue;
+        }
         let dir = root_dir.join(rel_dir);
         if dir.is_dir() {
             walk_source_dir(&dir, root_dir, 0, 6, &mut visited, &mut scopes);
@@ -2363,48 +2389,51 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
         }
     }
 
-    // 2. 分别读取「源码总域 / Rust 核心 / 前端」的最新有效代码提交时间（彻底忽略 .agents/docs/*.md）
-    let all_paths = existing_rel_paths(
-        root_dir,
-        &[
-            "src",
-            "crates",
-            "games",
-            "shared",
-            "build.rs",
-            "src-tauri/src",
-            "src-tauri/Cargo.toml",
-            "src-tauri/tauri.conf.json",
-            "src-tauri/build.rs",
-            "src-tauri/capabilities",
-            "ui/src",
-            "ui/index.html",
-            "frontend/src",
-            "web/src",
-            "client/src",
-            "server",
-            "include",
-            "Cargo.toml",
-            "Cargo.lock",
-            "package.json",
-            "tsconfig.json",
-            "index.html",
-            "vite.config.ts",
-            "vite.desktop.config.ts",
-            "vite.agy.config.ts",
-            "vite.mcp.config.ts",
-            "CMakeLists.txt",
-            "go.mod",
-            "mcp_config.json",
-            "plugin.json",
-        ],
-    );
+    let embeds_games = build_rs_embeds_games(root_dir);
+
+    // 2. 分别读取「源码总域 / Rust 核心 / 前端」的最新有效代码提交时间（彻底忽略 .agents/docs/*.md 及非内嵌动态资产 games/）
+    let mut all_candidates = vec![
+        "src",
+        "crates",
+        "shared",
+        "build.rs",
+        "src-tauri/src",
+        "src-tauri/Cargo.toml",
+        "src-tauri/tauri.conf.json",
+        "src-tauri/build.rs",
+        "src-tauri/capabilities",
+        "ui/src",
+        "ui/index.html",
+        "frontend/src",
+        "web/src",
+        "client/src",
+        "server",
+        "include",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "tsconfig.json",
+        "index.html",
+        "vite.config.ts",
+        "vite.desktop.config.ts",
+        "vite.agy.config.ts",
+        "vite.mcp.config.ts",
+        "CMakeLists.txt",
+        "go.mod",
+        "mcp_config.json",
+        "plugin.json",
+    ];
+    if embeds_games {
+        all_candidates.push("games");
+    }
+    let all_paths = existing_rel_paths(root_dir, &all_candidates);
     state.source_commit_time = git_latest_commit_time_for_paths(root_dir, &all_paths);
 
-    let rust_paths = existing_rel_paths(
-        root_dir,
-        &["src", "crates", "games", "shared", "build.rs", "Cargo.toml", "Cargo.lock"],
-    );
+    let mut rust_candidates = vec!["src", "crates", "shared", "build.rs", "Cargo.toml", "Cargo.lock"];
+    if embeds_games {
+        rust_candidates.push("games");
+    }
+    let rust_paths = existing_rel_paths(root_dir, &rust_candidates);
     state.rust_commit_time = git_latest_commit_time_for_paths(root_dir, &rust_paths);
 
     let ui_paths = existing_rel_paths(
@@ -2442,7 +2471,7 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
                 .map(|(_, r)| r)
                 .unwrap_or(raw_rel)
                 .trim_matches('"');
-            if !is_build_relevant_rel_path(rel) {
+            if !is_build_relevant_rel_path(rel) || (!embeds_games && is_games_rel_path(rel)) {
                 continue;
             }
             state.dirty = true;
@@ -2877,5 +2906,55 @@ mod tests {
         fs::write(root.join("src/lib.rs"), "pub fn v2() {}\n").unwrap();
         let stale_again = check_app_freshness_full(&app);
         assert_eq!(stale_again.status, BuildFreshnessStatus::Outdated);
+    }
+
+    #[test]
+    fn ignores_runtime_loaded_games_dir_unless_embedded_in_build_rs() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("src-tauri/src")).unwrap();
+        fs::create_dir_all(root.join("dist-mcp")).unwrap();
+        fs::create_dir_all(root.join("target/release")).unwrap();
+        fs::create_dir_all(root.join("games/turbo-kart-rush")).unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=[\".\",\"src-tauri\"]\n").unwrap();
+        fs::write(
+            root.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"GP","mainBinaryName":"gp","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("mcp_config.json"),
+            r#"{"mcpServers":{"gp":{"command":"./target/release/gp-mcp.exe","args":[]}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("build.rs"),
+            "// games/** 动态读盘加载，不再嵌入\nfn main() { println!(\"cargo:rerun-if-changed=shared/gp-sdk.js\"); }\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+        fs::write(root.join("dist-mcp/index.html"), "<html></html>").unwrap();
+        fs::write(root.join("target/release/gp-mcp.exe"), b"MZ").unwrap();
+
+        let app = make_tauri_mcp_entry(root, "./target/release/gp-mcp.exe");
+        assert!(!build_rs_embeds_games(root));
+
+        // 等待 3 秒后修改动态加载的 games/turbo-kart-rush/game.js -> 平台产物仍为 UpToDate
+        thread::sleep(Duration::from_secs(3));
+        fs::write(root.join("games/turbo-kart-rush/game.js"), "console.log('hot');\n").unwrap();
+        let info_dynamic = check_app_freshness_full(&app);
+        assert_eq!(info_dynamic.status, BuildFreshnessStatus::UpToDate);
+        assert!(!info_dynamic.source_is_newer);
+
+        // 若 build.rs 显式声明编译期嵌入 games -> 仍能识别 games/ 改动触发 Outdated
+        fs::write(
+            root.join("build.rs"),
+            "fn main() { println!(\"cargo:rerun-if-changed=games\"); }\n",
+        )
+        .unwrap();
+        assert!(build_rs_embeds_games(root));
+        let info_embedded = check_app_freshness_full(&app);
+        assert_eq!(info_embedded.status, BuildFreshnessStatus::Outdated);
     }
 }
