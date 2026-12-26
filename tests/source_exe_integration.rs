@@ -6,8 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 use app_platform::cli::CliOptions;
-use app_platform::launcher::kill_pid_tree;
-use app_platform::model::{AppKind, LaunchProfile};
+use app_platform::launcher::{BuildJobState, kill_pid_tree};
+use app_platform::model::{AppKind, BuildFreshnessStatus, LaunchProfile};
 use app_platform::service::AppPlatformService;
 use tempfile::TempDir;
 
@@ -132,4 +132,75 @@ fn real_bevy_aggregate_detect_freshness_and_launch_smoke() {
         "应记录 ash_renderer.exe 启动日志"
     );
     kill_pid_tree(inst.pid);
+}
+
+#[test]
+#[ignore = "需本机 D:\\Workspace\\GithubSelf 真实多工程，手动跑 --ignored 验证真实 Release 构建闭环"]
+fn manual_real_workspace_builds_succeed_with_clean_logs() {
+    let targets = [
+        r"D:\Workspace\GithubSelf\projects-mgr",
+        r"D:\Workspace\GithubSelf\win-software-mgr",
+        r"D:\Workspace\GithubSelf\agy-scenes",
+    ];
+
+    let state_dir = TempDir::new().unwrap();
+    let svc = AppPlatformService::new(&CliOptions {
+        state_dir: Some(state_dir.path().to_path_buf()),
+        ..Default::default()
+    })
+    .unwrap();
+
+    for repo in targets {
+        if !Path::new(repo).is_dir() {
+            continue;
+        }
+        let added = svc.add_app_from_path(repo, None, None).unwrap();
+        let app_id = added.app.id.clone();
+        println!(
+            "=== START REAL BUILD: {} ({repo}) | cmd={:?} ===",
+            added.app.name, added.app.build_config
+        );
+        let started = svc.start_build(&app_id, None).unwrap();
+        println!("  started: {:?}", started);
+
+        // 等待构建结束（最长 10 分钟，足以完成首次 Release 编译与 npm install）
+        let mut final_status = started;
+        for _ in 0..600 {
+            thread::sleep(Duration::from_secs(1));
+            let st = svc.get_build_status(&app_id);
+            if st.state != BuildJobState::Running {
+                final_status = st;
+                break;
+            }
+        }
+        let logs = svc.get_app_logs(&app_id, None, Some(200));
+        println!(
+            "  final_status={:?} | total_logs={}",
+            final_status.state, logs.total_buffered
+        );
+        for line in logs.lines.iter().rev().take(12).rev() {
+            println!("    [{:?}] {}", line.stream, line.text);
+        }
+        assert_eq!(
+            final_status.state,
+            BuildJobState::Succeeded,
+            "真实工程 {repo} 构建失败：{final_status:?}"
+        );
+        let refreshed = svc.refresh_app_after_build(&app_id).unwrap();
+        println!(
+            "  refreshed freshness: {:?} | release_exists={} | hint={}",
+            refreshed.freshness.status,
+            refreshed.freshness.release_exists,
+            refreshed.freshness.hint
+        );
+        assert!(
+            refreshed.freshness.release_exists,
+            "构建后仍缺失 Release 产物：{:?}",
+            refreshed.freshness.artifacts
+        );
+        assert_ne!(
+            refreshed.freshness.status,
+            BuildFreshnessStatus::MissingRelease
+        );
+    }
 }

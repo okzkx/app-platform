@@ -83,6 +83,17 @@ impl McpSession {
             .context("无法打开 MCP 服务 stdout 管道")?;
         let stderr = child.stderr.take();
 
+        if spec.used_debug_fallback {
+            launcher.push_log(
+                &spec.app_id,
+                LogStream::System,
+                format!(
+                    "[MCP 调试回退] 未找到 Release 版 MCP 服务，已自动回退使用 Debug 二进制：{}",
+                    spec.command
+                ),
+            );
+        }
+
         launcher.push_log(
             &spec.app_id,
             LogStream::System,
@@ -541,6 +552,7 @@ rl.on('line', (line) => {
             env: BTreeMap::new(),
             display_name: Some("Mock".into()),
             plugin_id: Some("mock".into()),
+            used_debug_fallback: false,
         };
 
         let launcher = AppLauncher::new();

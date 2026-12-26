@@ -29,6 +29,9 @@ pub struct ResolvedMcpServerSpec {
     pub env: BTreeMap<String, String>,
     pub display_name: Option<String>,
     pub plugin_id: Option<String>,
+    /// 当 `mcp_config.json` 指向 `target/release/*-mcp.exe` 尚未构建、自动回退至同仓 `target/debug/*-mcp.exe` 时为 `true`。
+    #[serde(default)]
+    pub used_debug_fallback: bool,
 }
 
 /// 解析目标插件目录下的 `mcp_config.json` 与可选 `plugin.json`，按策略生成数据目录与展开后的启动参数。
@@ -81,7 +84,8 @@ pub fn resolve_mcp_server_spec(
     let root_str = normalize_path_str(&plugin_root_norm);
 
     let expanded_cmd = expand_placeholders(raw_cmd, &root_str, &data_str);
-    let resolved_cmd = resolve_command_path(&expanded_cmd, &plugin_root_norm);
+    let (resolved_cmd, used_debug_fallback) =
+        resolve_command_with_debug_fallback(resolve_command_path(&expanded_cmd, &plugin_root_norm));
 
     let raw_args: Vec<&str> = server_obj
         .get("args")
@@ -131,6 +135,7 @@ pub fn resolve_mcp_server_spec(
         env,
         display_name,
         plugin_id,
+        used_debug_fallback,
     })
 }
 
@@ -169,6 +174,29 @@ fn resolve_command_path(cmd: &str, plugin_root: &Path) -> String {
         return normalize_path_str(plugin_root.join(cleaned));
     }
     trimmed.to_string()
+}
+
+/// 当 MCP 配置指向 `target/release/*.exe` 尚未构建、但同仓库已有 `target/debug/*.exe` 时自动回退使用 Debug 版 MCP 服务，
+/// 使开发调试阶段无需等待耗时 Release 优化也可直接使用右侧直显（Release 存在时始终优先 Release）。
+fn resolve_command_with_debug_fallback(resolved_cmd: String) -> (String, bool) {
+    let p = Path::new(&resolved_cmd);
+    if p.is_file() {
+        return (resolved_cmd, false);
+    }
+    let lower = resolved_cmd.to_ascii_lowercase();
+    if lower.ends_with(".exe")
+        && let Some(pos) = lower.find(r"\target\release\")
+    {
+        let debug_candidate = format!(
+            "{}\\target\\debug\\{}",
+            &resolved_cmd[..pos],
+            &resolved_cmd[pos + r"\target\release\".len()..]
+        );
+        if Path::new(&debug_candidate).is_file() {
+            return (debug_candidate, true);
+        }
+    }
+    (resolved_cmd, false)
 }
 
 fn read_plugin_meta(plugin_root: &Path) -> (Option<String>, Option<String>) {
@@ -274,5 +302,30 @@ mod tests {
         assert_eq!(spec2.command, "node");
         assert_eq!(spec2.args.len(), 1);
         assert!(spec2.args[0].ends_with("launch-mcp.mjs"));
+
+        // 4. 缺少 target/release/*-mcp.exe 但存在 target/debug/*-mcp.exe 时自动回退 Debug MCP；补全 Release 后优先 Release
+        fs::create_dir_all(rust_plugin.join("target/debug")).unwrap();
+        fs::write(rust_plugin.join("target/debug/pm-mcp.exe"), b"MZ").unwrap();
+        let dbg_fallback = resolve_mcp_server_spec(
+            "app_pm",
+            &rust_plugin,
+            data_tmp.path(),
+            McpDataDirMode::ShareNative,
+        )
+        .unwrap();
+        assert!(dbg_fallback.used_debug_fallback);
+        assert!(dbg_fallback.command.ends_with(r"target\debug\pm-mcp.exe"));
+
+        fs::create_dir_all(rust_plugin.join("target/release")).unwrap();
+        fs::write(rust_plugin.join("target/release/pm-mcp.exe"), b"MZ").unwrap();
+        let rel_preferred = resolve_mcp_server_spec(
+            "app_pm",
+            &rust_plugin,
+            data_tmp.path(),
+            McpDataDirMode::ShareNative,
+        )
+        .unwrap();
+        assert!(!rel_preferred.used_debug_fallback);
+        assert!(rel_preferred.command.ends_with(r"target\release\pm-mcp.exe"));
     }
 }
