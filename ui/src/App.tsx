@@ -473,12 +473,26 @@ export const App: React.FC<AppProps> = ({
     [transport],
   );
 
+  const activeApp = useMemo(() => {
+    if (!prefs.selectedAppId) return null;
+    return registry.apps.find((a) => a.id === prefs.selectedAppId) ?? null;
+  }, [registry.apps, prefs.selectedAppId]);
+
+  const showingEmbedded =
+    prefs.activeView === 'workbench' &&
+    Boolean(
+      activeApp &&
+        activeApp.kind === 'tauri_mcp' &&
+        activeEmbeddedAppId === activeApp.id,
+    );
+
   // 记录最近访问的应用与视图导航历史栈（供 Alt+← / Alt+→ 与顶栏按钮往返）
   useEffect(() => {
     if (!prefsLoaded) return;
     const entry: NavEntry = {
       view: prefs.activeView,
       appId: prefs.selectedAppId ?? null,
+      embedded: showingEmbedded,
     };
     if (navSkipRecordRef.current) {
       navSkipRecordRef.current = false;
@@ -491,36 +505,43 @@ export const App: React.FC<AppProps> = ({
       const nextStack = [...prev.stack.slice(0, prev.cursor + 1), entry].slice(-40);
       return { stack: nextStack, cursor: nextStack.length - 1 };
     });
-  }, [prefsLoaded, prefs.activeView, prefs.selectedAppId]);
+  }, [prefsLoaded, prefs.activeView, prefs.selectedAppId, showingEmbedded]);
 
   const canGoBack = navHistory.cursor > 0;
   const canGoForward = navHistory.cursor >= 0 && navHistory.cursor < navHistory.stack.length - 1;
 
+  const restoreNavEntry = useCallback(
+    (target: NavEntry) => {
+      navSkipRecordRef.current = true;
+      const canRestoreEmbed = Boolean(
+        target.view === 'workbench' &&
+          target.embedded &&
+          target.appId &&
+          (embeddedAppIdSet.has(target.appId) || runtimeByApp[target.appId]?.mcpEmbeddedActive),
+      );
+      setActiveEmbeddedAppId(canRestoreEmbed ? target.appId : null);
+      updatePrefs({ activeView: target.view, selectedAppId: target.appId });
+    },
+    [embeddedAppIdSet, runtimeByApp, updatePrefs],
+  );
+
   const handleGoBack = useCallback(() => {
-    setNavHistory((prev) => {
-      if (prev.cursor <= 0) return prev;
-      const nextCursor = prev.cursor - 1;
-      const target = prev.stack[nextCursor];
-      if (target) {
-        navSkipRecordRef.current = true;
-        updatePrefs({ activeView: target.view, selectedAppId: target.appId });
-      }
-      return { ...prev, cursor: nextCursor };
-    });
-  }, [updatePrefs]);
+    if (navHistory.cursor <= 0) return;
+    const nextCursor = navHistory.cursor - 1;
+    const target = navHistory.stack[nextCursor];
+    if (!target) return;
+    setNavHistory((prev) => ({ ...prev, cursor: nextCursor }));
+    restoreNavEntry(target);
+  }, [navHistory, restoreNavEntry]);
 
   const handleGoForward = useCallback(() => {
-    setNavHistory((prev) => {
-      if (prev.cursor < 0 || prev.cursor >= prev.stack.length - 1) return prev;
-      const nextCursor = prev.cursor + 1;
-      const target = prev.stack[nextCursor];
-      if (target) {
-        navSkipRecordRef.current = true;
-        updatePrefs({ activeView: target.view, selectedAppId: target.appId });
-      }
-      return { ...prev, cursor: nextCursor };
-    });
-  }, [updatePrefs]);
+    if (navHistory.cursor < 0 || navHistory.cursor >= navHistory.stack.length - 1) return;
+    const nextCursor = navHistory.cursor + 1;
+    const target = navHistory.stack[nextCursor];
+    if (!target) return;
+    setNavHistory((prev) => ({ ...prev, cursor: nextCursor }));
+    restoreNavEntry(target);
+  }, [navHistory, restoreNavEntry]);
 
   // 统一快捷键分发（唯一真源定义见 ui/src/shortcuts.ts）
   useEffect(() => {
@@ -635,11 +656,6 @@ export const App: React.FC<AppProps> = ({
     handleGoForward,
   ]);
 
-  const activeApp = useMemo(() => {
-    if (!prefs.selectedAppId) return null;
-    return registry.apps.find((a) => a.id === prefs.selectedAppId) ?? null;
-  }, [registry.apps, prefs.selectedAppId]);
-
   const handleAddSingle = async (
     path: string,
     customName: string | null,
@@ -711,7 +727,7 @@ export const App: React.FC<AppProps> = ({
     }));
   }, []);
 
-  /** 仅切换查看应用介绍 / 配置 / 日志，不计入「最近使用」排序 */
+  /** 仅切换查看应用介绍 / 配置 / 日志，不计入「最近使用」排序（供未打开应用或显式点「介绍」入口使用） */
   const handleSelectAppIntro = useCallback(
     (appId: string) => {
       setActiveEmbeddedAppId(null);
@@ -723,19 +739,104 @@ export const App: React.FC<AppProps> = ({
   /** 真正点开或重入右侧 MCP 直显画布：首次由 mcpEnsureStarted 成功后记录，重入已保活画布时即时补写落盘 */
   const handleOpenEmbedded = useCallback(
     (appId: string) => {
+      const alreadyViewingEmbedded =
+        prefs.activeView === 'workbench' &&
+        prefs.selectedAppId === appId &&
+        activeEmbeddedAppId === appId;
       updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
       setActiveEmbeddedAppId(appId);
-      if (embeddedAppIdSet.has(appId)) {
+      if (!alreadyViewingEmbedded && embeddedAppIdSet.has(appId)) {
         recordAppUsageLocal(appId, false);
         void transport.touchAppOpened(appId).catch(() => {});
       }
     },
-    [updatePrefs, embeddedAppIdSet, recordAppUsageLocal, transport],
+    [
+      prefs.activeView,
+      prefs.selectedAppId,
+      activeEmbeddedAppId,
+      updatePrefs,
+      embeddedAppIdSet,
+      recordAppUsageLocal,
+      transport,
+    ],
   );
 
   const handleBackToIntro = useCallback(() => {
     setActiveEmbeddedAppId(null);
   }, []);
+
+  /** 停止某应用右侧直显后立即乐观清掉本地 mcpEmbeddedActive，防止在下次进程轮询前点选又被误判为仍在直显 */
+  const handleEmbeddedStopped = useCallback((appId: string) => {
+    setRuntime((prev) => {
+      if (!prev.apps.some((item) => item.appId === appId && item.mcpEmbeddedActive)) {
+        return prev;
+      }
+      const nextApps = prev.apps.map((item) =>
+        item.appId === appId ? { ...item, mcpEmbeddedActive: false } : item,
+      );
+      return {
+        ...prev,
+        embeddedAppCount: nextApps.filter((item) => item.mcpEmbeddedActive).length,
+        apps: nextApps,
+      };
+    });
+  }, []);
+
+  const handleFocusApp = useCallback(
+    async (appId: string) => {
+      try {
+        const res = await transport.focusAppWindow(appId);
+        if (res.ok) {
+          recordAppUsageLocal(appId, res.action === 'focus_relaunch');
+        }
+        showToast(res.message, res.ok ? 'ok' : 'info');
+        void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
+      } catch (e) {
+        showToast(`唤出窗口失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+      }
+    },
+    [transport, recordAppUsageLocal, showToast],
+  );
+
+  /**
+   * 列表点击应用时的智能路由：
+   * - 已右侧直显保活中：直接切入已在运行中的右侧直显画布，不跳介绍页；
+   * - 已在运行中的独立桌面应用：直接唤出置顶其窗口，不跳介绍页；
+   * - 未打开的应用：进入应用介绍与启动页。
+   */
+  const handleSelectAppSmart = useCallback(
+    (appId: string) => {
+      const app = appsRef.current.find((a) => a.id === appId);
+      if (!app) {
+        handleSelectAppIntro(appId);
+        return;
+      }
+      const rt = runtimeByApp[appId];
+      const isEmbedded =
+        app.kind === 'tauri_mcp' &&
+        (activeEmbeddedAppId === appId ||
+          embeddedAppIdSet.has(appId) ||
+          Boolean(rt?.mcpEmbeddedActive));
+      if (isEmbedded) {
+        handleOpenEmbedded(appId);
+        return;
+      }
+      const isRunning = Boolean(rt && rt.instanceCount > 0);
+      if (isRunning) {
+        void handleFocusApp(appId);
+        return;
+      }
+      handleSelectAppIntro(appId);
+    },
+    [
+      runtimeByApp,
+      activeEmbeddedAppId,
+      embeddedAppIdSet,
+      handleOpenEmbedded,
+      handleFocusApp,
+      handleSelectAppIntro,
+    ],
+  );
 
   const handleRemoveApp = async (appId: string, name: string) => {
     try {
@@ -841,19 +942,6 @@ export const App: React.FC<AppProps> = ({
       showToast(`已重新探测「${res.app.name}」：${appKindLabel(res.app.kind)}`, 'ok');
     } catch (e) {
       showToast(`重新探测失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-    }
-  };
-
-  const handleFocusApp = async (appId: string) => {
-    try {
-      const res = await transport.focusAppWindow(appId);
-      if (res.ok) {
-        recordAppUsageLocal(appId, res.action === 'focus_relaunch');
-      }
-      showToast(res.message, res.ok ? 'ok' : 'info');
-      void transport.refreshRuntimeNow().then(setRuntime).catch(() => {});
-    } catch (e) {
-      showToast(`唤出窗口失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     }
   };
 
@@ -1277,7 +1365,7 @@ export const App: React.FC<AppProps> = ({
             onChangeFilter={(sidebarFilter: SidebarFilter) => updatePrefs({ sidebarFilter })}
             onChangeSort={(sidebarSort: SidebarSort) => updatePrefs({ sidebarSort })}
             onSelectManage={handleOpenAppManager}
-            onSelectApp={handleSelectAppIntro}
+            onSelectApp={handleSelectAppSmart}
             onQuickEmbed={handleOpenEmbedded}
             onQuickLaunch={handleLaunchAppSimple}
             onQuickFocus={(id) => void handleFocusApp(id)}
@@ -1290,48 +1378,41 @@ export const App: React.FC<AppProps> = ({
         )}
 
         <main className="ap-main">
-          {(() => {
-            const showingEmbedded =
-              prefs.activeView === 'workbench' &&
-              Boolean(
-                activeApp &&
-                  activeApp.kind === 'tauri_mcp' &&
-                  activeEmbeddedAppId === activeApp.id,
-              );
-            return (
-              <>
-                <EmbeddedMcpHostView
-                  ref={embedHostRef}
-                  targetApp={showingEmbedded ? activeApp : null}
-                  visible={showingEmbedded}
-                  themeId={prefs.theme}
-                  keepaliveLimit={prefs.mcpKeepaliveLimit}
-                  transport={transport}
-                  onNotify={showToast}
-                  onAppUsed={recordAppUsageLocal}
-                  onEmbeddedIdsChange={setEmbeddedAppIds}
-                  onRefreshRuntime={refreshRuntimeSafe}
-                  onBackToIntro={handleBackToIntro}
-                />
+          <>
+            <EmbeddedMcpHostView
+              ref={embedHostRef}
+              targetApp={showingEmbedded ? activeApp : null}
+              visible={showingEmbedded}
+              themeId={prefs.theme}
+              keepaliveLimit={prefs.mcpKeepaliveLimit}
+              transport={transport}
+              onNotify={showToast}
+              onAppUsed={recordAppUsageLocal}
+              onEmbeddedIdsChange={setEmbeddedAppIds}
+              onEmbeddedStopped={handleEmbeddedStopped}
+              onRefreshRuntime={refreshRuntimeSafe}
+              onBackToIntro={handleBackToIntro}
+            />
 
-                {(prefs.activeView === 'manage' ||
-                  (prefs.activeView === 'workbench' && !activeApp)) && (
-                  <AppManagerView
-                    apps={registry.apps}
-                    groups={registry.groups}
-                    runtimeByApp={runtimeByApp}
-                    embeddedAppIds={embeddedAppIdSet}
-                    freshnessByApp={freshnessByApp}
-                    buildingAppIds={buildingAppIds}
-                    batchMode={batchMode}
-                    batchBuild={batchBuild}
-                    onChangeBatchMode={setBatchMode}
-                    onStartBuildAll={handleStartBuildAll}
-                    onCancelBuildAll={handleCancelBuildAll}
-                    onStartBuildApp={handleStartBuildFromMenu}
-                    onCancelBuildApp={handleCancelBuildFromMenu}
-                    onOpenAddModal={() => setAddModalOpen(true)}
-                    onSelectIntro={handleSelectAppIntro}
+            {(prefs.activeView === 'manage' ||
+              (prefs.activeView === 'workbench' && !activeApp)) && (
+              <AppManagerView
+                apps={registry.apps}
+                groups={registry.groups}
+                runtimeByApp={runtimeByApp}
+                embeddedAppIds={embeddedAppIdSet}
+                freshnessByApp={freshnessByApp}
+                buildingAppIds={buildingAppIds}
+                batchMode={batchMode}
+                batchBuild={batchBuild}
+                onChangeBatchMode={setBatchMode}
+                onStartBuildAll={handleStartBuildAll}
+                onCancelBuildAll={handleCancelBuildAll}
+                onStartBuildApp={handleStartBuildFromMenu}
+                onCancelBuildApp={handleCancelBuildFromMenu}
+                onOpenAddModal={() => setAddModalOpen(true)}
+                onSelectApp={handleSelectAppSmart}
+                onSelectIntro={handleSelectAppIntro}
                     onOpenEmbedded={handleOpenEmbedded}
                     onLaunchApp={handleLaunchAppSimple}
                     onFocusApp={(id) => void handleFocusApp(id)}
@@ -1477,16 +1558,14 @@ export const App: React.FC<AppProps> = ({
                     }
                   />
                 )}
-              </>
-            );
-          })()}
+          </>
 
           {prefs.activeView === 'processes' && (
             <ProcessMonitorView
               apps={registry.apps}
               runtime={runtime}
               onRefresh={() => void transport.refreshRuntimeNow().then(setRuntime).catch(() => {})}
-              onSelectApp={handleSelectAppIntro}
+              onSelectApp={handleSelectAppSmart}
               onFocusApp={handleFocusApp}
               onGracefulCloseApp={handleGracefulCloseApp}
               onKillTreeApp={handleKillTreeApp}
@@ -1621,14 +1700,22 @@ export const App: React.FC<AppProps> = ({
             if (item.kind === 'app' && item.app) {
               const app = item.app;
               const rt = runtimeByApp[app.id];
-              const isRunning = Boolean(rt && rt.instanceCount > 0);
-              handleSelectAppIntro(app.id);
-              if (app.kind === 'tauri_mcp') {
+              const isEmbedded =
+                app.kind === 'tauri_mcp' &&
+                (activeEmbeddedAppId === app.id ||
+                  embeddedAppIdSet.has(app.id) ||
+                  Boolean(rt?.mcpEmbeddedActive));
+              if (isEmbedded) {
+                handleOpenEmbedded(app.id);
                 return;
               }
+              const isRunning = Boolean(rt && rt.instanceCount > 0);
               if (isRunning) {
                 void handleFocusApp(app.id);
-              } else {
+                return;
+              }
+              handleSelectAppIntro(app.id);
+              if (app.kind !== 'tauri_mcp') {
                 handleLaunchAppSimple(app.id);
               }
               return;

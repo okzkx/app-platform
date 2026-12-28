@@ -31,6 +31,7 @@ interface EmbeddedMcpHostViewProps {
   onNotify: (msg: string, tone?: 'info' | 'ok' | 'error') => void;
   onAppUsed?: (appId: string, alsoLaunched?: boolean) => void;
   onEmbeddedIdsChange?: (ids: string[]) => void;
+  onEmbeddedStopped?: (appId: string) => void;
   onRefreshRuntime?: () => void;
   onBackToIntro?: () => void;
 }
@@ -56,6 +57,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
       onNotify,
       onAppUsed,
       onEmbeddedIdsChange,
+      onEmbeddedStopped,
       onRefreshRuntime,
       onBackToIntro,
     },
@@ -164,10 +166,19 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
         if (targetApp?.id === appId) {
           onBackToIntro?.();
         }
+        onEmbeddedStopped?.(appId);
         onRefreshRuntime?.();
         onNotify(`已停止「${name}」内嵌 MCP 服务并释放内存`, 'info');
       },
-      [logDrawerAppId, onBackToIntro, onNotify, onRefreshRuntime, targetApp?.id, transport],
+      [
+        logDrawerAppId,
+        onBackToIntro,
+        onEmbeddedStopped,
+        onNotify,
+        onRefreshRuntime,
+        targetApp?.id,
+        transport,
+      ],
     );
 
     useImperativeHandle(

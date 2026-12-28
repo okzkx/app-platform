@@ -100,8 +100,14 @@ export const PLATFORM_SHORTCUTS: readonly ShortcutDef[] = [
 export interface NavEntry {
   view: 'workbench' | 'manage' | 'processes' | 'overview';
   appId: string | null;
+  embedded?: boolean;
 }
 
 export function navEntryEquals(a: NavEntry | undefined, b: NavEntry): boolean {
-  return Boolean(a && a.view === b.view && a.appId === b.appId);
+  return Boolean(
+    a &&
+      a.view === b.view &&
+      a.appId === b.appId &&
+      Boolean(a.embedded) === Boolean(b.embedded),
+  );
 }

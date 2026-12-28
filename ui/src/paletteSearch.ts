@@ -170,10 +170,12 @@ export function buildPaletteItems(
     if (query.trim() && score <= 0) continue;
 
     let actionHint = '回车：一键启动';
-    if (app.kind === 'tauri_mcp') {
-      actionHint = isEmbedded ? '回车：查看介绍（右侧已保活）' : '回车：查看应用介绍';
+    if (isEmbedded && app.kind === 'tauri_mcp') {
+      actionHint = '回车：进入右侧直显';
     } else if (isRunning) {
       actionHint = '回车：置顶唤出窗口';
+    } else if (app.kind === 'tauri_mcp') {
+      actionHint = '回车：查看应用介绍';
     }
 
     results.push({

@@ -540,6 +540,101 @@ describe('App workbench shell', () => {
     });
     expect(screen.getByTitle('Projects Mgr (SEP-1865 MCP App)')).toBeInTheDocument();
     expect(transport.mcpEnsureStarted).toHaveBeenCalledTimes(1);
+
+    // 再次点击左侧已右侧直显保活中的 Projects Mgr，直接进入右侧直显画布而不跳回介绍页
+    const sidebar = screen.getByLabelText('已聚合应用栏');
+    fireEvent.click(within(sidebar).getByText('Projects Mgr'));
+    await waitFor(() => {
+      expect(screen.getByLabelText('右侧 MCP 原生内嵌画布')).toHaveStyle({ display: 'flex' });
+    });
+    expect(screen.queryByRole('button', { name: '进入右侧直显' })).not.toBeInTheDocument();
+    expect(transport.mcpEnsureStarted).toHaveBeenCalledTimes(1);
+
+    // 停止释内存后回到未打开态，再次点击左侧栏恢复打开介绍与启动页
+    fireEvent.click(screen.getByRole('button', { name: /停止释内存/ }));
+    await waitFor(() => {
+      expect(transport.mcpStop).toHaveBeenCalledWith('app_pm');
+      expect(screen.getByRole('button', { name: '右侧直显' })).toBeInTheDocument();
+    });
+    fireEvent.click(within(sidebar).getByText('bevy (ash_renderer)'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /一键启动/ })).toBeInTheDocument();
+    });
+    fireEvent.click(within(sidebar).getByText('Projects Mgr'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '右侧直显' })).toBeInTheDocument();
+    });
+    expect(transport.mcpEnsureStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it('focuses already-running external apps directly without jumping to intro page, and preserves embedded view in history navigation', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0, 'app_pm', 'workbench');
+    vi.mocked(transport.refreshRuntimeNow).mockResolvedValue({
+      ...EMPTY_RUNTIME_OVERVIEW,
+      runningAppCount: 1,
+      totalProcessCount: 1,
+      apps: [
+        {
+          appId: 'app_bevy',
+          status: 'running',
+          instanceCount: 1,
+          totalProcessCount: 1,
+          totalMemoryBytes: 64 * 1024 * 1024,
+          totalCpuPercent: 1.5,
+          hasPlatformInstance: true,
+          hasExternalInstance: false,
+          mcpEmbeddedActive: false,
+          earliestStartedAt: 1000,
+          primaryWindowTitle: 'Ash Renderer',
+          roots: [],
+        },
+      ],
+    });
+
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '右侧直显' })).toBeInTheDocument();
+    });
+
+    // 先把 Projects Mgr 打开为右侧直显
+    fireEvent.click(screen.getByRole('button', { name: '右侧直显' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('右侧 MCP 原生内嵌画布')).toHaveStyle({ display: 'flex' });
+    });
+
+    // 点击左侧已经在运行中的外部应用 bevy：直接唤出其原生窗口，不跳去 bevy 介绍页，右侧继续保持 Projects Mgr 直显画布
+    const sidebar = screen.getByLabelText('已聚合应用栏');
+    fireEvent.click(within(sidebar).getByText('bevy (ash_renderer)'));
+    await waitFor(() => {
+      expect(transport.focusAppWindow).toHaveBeenCalledWith('app_bevy');
+    });
+    expect(screen.getByLabelText('右侧 MCP 原生内嵌画布')).toHaveStyle({ display: 'flex' });
+    expect(screen.queryByRole('button', { name: /一键启动/ })).not.toBeInTheDocument();
+
+    // 切到未运行的 feishu-claude-app，再按 Alt+← 历史后退，应直接回到刚才的 Projects Mgr 右侧直显画布而非介绍页
+    fireEvent.click(within(sidebar).getByText('feishu-claude-app'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '查看 MCP 接入指南' })).toBeInTheDocument();
+    });
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    await waitFor(() => {
+      expect(screen.getByLabelText('右侧 MCP 原生内嵌画布')).toHaveStyle({ display: 'flex' });
+    });
+    expect(screen.queryByRole('button', { name: '进入右侧直显' })).not.toBeInTheDocument();
+
+    // Ctrl+K 搜索并回车选中已直显的 Projects Mgr（先退回应用管理再测），应直接进入直显而非介绍页
+    fireEvent.click(screen.getByRole('button', { name: /应用管理/ }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('应用管理中心')).toBeInTheDocument();
+    });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const paletteInput = screen.getByLabelText('全局检索输入框');
+    fireEvent.change(paletteInput, { target: { value: 'Projects' } });
+    fireEvent.keyDown(paletteInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByLabelText('右侧 MCP 原生内嵌画布')).toHaveStyle({ display: 'flex' });
+    });
   });
 
   it('opens MCP guide modal on tauri_source app and triggers redetect', async () => {

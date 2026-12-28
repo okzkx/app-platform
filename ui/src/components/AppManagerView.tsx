@@ -50,6 +50,7 @@ interface AppManagerViewProps {
   onStartBuildApp?: (appId: string) => void;
   onCancelBuildApp?: (appId: string) => void;
   onOpenAddModal: () => void;
+  onSelectApp?: (appId: string) => void;
   onSelectIntro: (appId: string) => void;
   onOpenEmbedded: (appId: string) => void;
   onLaunchApp: (appId: string) => void;
@@ -81,6 +82,7 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
   onStartBuildApp,
   onCancelBuildApp,
   onOpenAddModal,
+  onSelectApp,
   onSelectIntro,
   onOpenEmbedded,
   onLaunchApp,
@@ -635,8 +637,14 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
                         <button
                           type="button"
                           className="ap-mgr-name-link"
-                          onClick={() => onSelectIntro(app.id)}
-                          title="查看该应用 README 介绍"
+                          onClick={() => (onSelectApp ? onSelectApp(app.id) : onSelectIntro(app.id))}
+                          title={
+                            isEmbedded && isMcp
+                              ? '进入已在右侧直显保活的应用画布'
+                              : isRunning
+                                ? '直接唤出正在运行的应用窗口'
+                                : '查看该应用 README 介绍与启动'
+                          }
                         >
                           {app.name}
                         </button>

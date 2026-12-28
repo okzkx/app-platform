@@ -63,15 +63,19 @@ describe('paletteSearch fuzzy ranking', () => {
   });
 
   it('builds app, workset, and command entries with appropriate enter hints', () => {
-    const items = buildPaletteItems(
+    const activeItems = buildPaletteItems(
       'projects',
       sampleApps,
       [],
       {},
       new Set(['app_pm']),
     );
-    expect(items[0]?.id).toBe('app:app_pm');
-    expect(items[0]?.actionHint).toContain('查看介绍');
+    expect(activeItems[0]?.id).toBe('app:app_pm');
+    expect(activeItems[0]?.actionHint).toBe('回车：进入右侧直显');
+
+    const idleItems = buildPaletteItems('projects', sampleApps, [], {}, new Set());
+    expect(idleItems[0]?.id).toBe('app:app_pm');
+    expect(idleItems[0]?.actionHint).toBe('回车：查看应用介绍');
 
     const darkCmds = buildPaletteItems('深色', sampleApps, [], {}, new Set());
     expect(darkCmds.some((i) => i.commandId === 'theme:dark')).toBe(true);
