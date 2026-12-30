@@ -32,11 +32,22 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "okzkx",
+    "shortDescription": "Windows 本地应用聚合与实时管理平台",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    }
   }
 }

@@ -1,4 +1,4 @@
-//! 命令行参数解析与基础自检报告（支持 `--state-dir` 测试隔离、`--version` 与 `--self-check`）。
+//! 命令行参数解析与基础自检报告（支持 `--state-dir` 测试隔离、`--version`、`--self-check`、`--open-settings` 与 `--updated`）。
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +8,10 @@ pub struct CliOptions {
     pub show_version: bool,
     pub self_check: bool,
     pub open_settings: bool,
+    /// 指定启动后自动展开的设置面板分类（如 `--open-settings=updates`）。
+    pub open_settings_section: Option<String>,
+    /// 更新安装完成后由安装器重启传入的标记（`--updated`）。
+    pub updated: bool,
 }
 
 impl CliOptions {
@@ -24,8 +28,16 @@ impl CliOptions {
                 opts.show_version = true;
             } else if s == "--self-check" {
                 opts.self_check = true;
+            } else if s == "--updated" {
+                opts.updated = true;
             } else if s == "--open-settings" {
                 opts.open_settings = true;
+            } else if let Some(sec) = s.strip_prefix("--open-settings=") {
+                opts.open_settings = true;
+                let clean = sec.trim();
+                if !clean.is_empty() {
+                    opts.open_settings_section = Some(clean.to_string());
+                }
             } else if let Some(val) = s.strip_prefix("--state-dir=") {
                 if !val.trim().is_empty() {
                     opts.state_dir = Some(PathBuf::from(val.trim()));
@@ -94,12 +106,16 @@ mod tests {
         let opts2 = CliOptions::parse_from([
             "app-platform.exe",
             "--state-dir=D:\\data",
-            "--open-settings",
+            "--open-settings=updates",
+            "--updated",
             "-V",
         ]);
         assert_eq!(opts2.state_dir, Some(PathBuf::from(r"D:\data")));
         assert!(opts2.show_version);
         assert!(opts2.open_settings);
+        assert_eq!(opts2.open_settings_section.as_deref(), Some("updates"));
+        assert!(opts2.updated);
         assert!(!opts.open_settings);
+        assert!(!opts.updated);
     }
 }
