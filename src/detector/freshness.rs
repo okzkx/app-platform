@@ -139,7 +139,7 @@ pub fn infer_build_presets(
         let has_mcp = root_dir.join("mcp_config.json").is_file() || kind == AppKind::TauriMcp;
         if has_mcp {
             let mut presets = Vec::new();
-            let mcp_bin = find_cargo_mcp_bin_name(root_dir);
+            let mcp_bin = find_cargo_mcp_bin(root_dir);
             let mcp_ui_script = pkg.as_ref().and_then(|p| p.pick_mcp_ui_script());
             let desktop_ui_script = pkg.as_ref().and_then(|p| p.pick_desktop_ui_script());
 
@@ -183,16 +183,11 @@ pub fn infer_build_presets(
                 if let Some(ref s) = mcp_ui_script {
                     steps.push(format!("npm run {s}"));
                 }
-                steps.push(format!("cargo build --release --bin {bin}"));
+                steps.push(bin.cargo_build_cmd(true));
                 Some(if steps.len() == 1 {
                     BuildConfig {
                         command: "cargo".to_string(),
-                        args: vec![
-                            "build".to_string(),
-                            "--release".to_string(),
-                            "--bin".to_string(),
-                            bin.clone(),
-                        ],
+                        args: bin.cargo_build_args(true),
                         working_dir: Some(root_norm.clone()),
                     }
                 } else {
@@ -249,11 +244,11 @@ pub fn infer_build_presets(
                 if let Some(ref s) = mcp_ui_script {
                     steps.push(format!("npm run {s}"));
                 }
-                steps.push(format!("cargo build --bin {bin}"));
+                steps.push(bin.cargo_build_cmd(false));
                 let dbg_cfg = if steps.len() == 1 {
                     BuildConfig {
                         command: "cargo".to_string(),
-                        args: vec!["build".to_string(), "--bin".to_string(), bin.clone()],
+                        args: bin.cargo_build_args(false),
                         working_dir: Some(root_norm.clone()),
                     }
                 } else {
@@ -735,12 +730,30 @@ pub fn should_upgrade_legacy_build_config(
         }
         if kind == AppKind::TauriMcp
             && (root_dir.join("scripts/build-release.ps1").is_file()
-                || (has_tauri_conf(root_dir)
-                    && find_cargo_mcp_bin_name(root_dir).is_some()
-                    && tauri_has_custom_protocol_feature(root_dir)))
+                || (has_tauri_conf(root_dir) && find_cargo_mcp_bin(root_dir).is_some()))
         {
             return true;
         }
+    }
+
+    // 双宿 Tauri+MCP 旧版因未识别 src-tauri/Cargo.toml 遗留的纯前端默认构建（如 `npm run build:mcp`），
+    // 若仓库实际含 Rust MCP 后端或 scripts/build-release.ps1，则无痛升级为同时构建前端+后端的默认方案
+    let is_frontend_only_npm = cfg.command.eq_ignore_ascii_case("npm")
+        && cfg.args.len() == 2
+        && cfg.args[0] == "run"
+        && matches!(
+            cfg.args[1].as_str(),
+            "build:mcp" | "build:agy" | "build:ui" | "build"
+        );
+    if is_frontend_only_npm
+        && kind == AppKind::TauriMcp
+        && has_tauri_conf(root_dir)
+        && (root_dir.join("scripts/build-release.ps1").is_file()
+            || find_cargo_mcp_bin(root_dir).is_some())
+        && let Some(rec) = infer_recommended_build_config(root_dir, kind, None)
+        && rec != *cfg
+    {
+        return true;
     }
 
     // 双宿 Tauri+MCP 旧版自动探测的全量 `scripts/build-release.ps1`（无 -Target / -SkipTauri）无痛切换为新的默认 MCP 方案
@@ -1067,11 +1080,18 @@ fn classify_build_command_coverage(command_display: &str) -> BuildCommandCoverag
         cov.generic_release = true;
     }
 
-    // 桌面 Release 指令
+    // 桌面 Release 指令（显式只编 `--bin *-mcp` 的 cargo 指令不应误标为已构建桌面端）
+    let is_mcp_bin_only_cargo = has_release_flag
+        && low.contains("--bin")
+        && (low.contains("-mcp") || low.contains("_mcp"))
+        && !low.contains("tauri:build")
+        && !low.contains("tauri build")
+        && !low.contains("tauri -- build")
+        && !low.contains("custom-protocol");
     if low.contains("tauri:build")
         || low.contains("tauri build")
         || low.contains("tauri -- build")
-        || (has_release_flag && low.contains("src-tauri/cargo.toml"))
+        || (has_release_flag && low.contains("src-tauri/cargo.toml") && !is_mcp_bin_only_cargo)
     {
         cov.desktop = true;
         cov.generic_release = true;
@@ -1230,6 +1250,7 @@ impl ScopedMtime {
 
 #[derive(Debug, Default)]
 struct SourceScopeTimes {
+    rust_in_src_tauri: bool,
     all: ScopedMtime,
     rust_core: ScopedMtime,
     frontend: ScopedMtime,
@@ -1237,12 +1258,30 @@ struct SourceScopeTimes {
 }
 
 impl SourceScopeTimes {
+    fn new(rust_in_src_tauri: bool) -> Self {
+        Self {
+            rust_in_src_tauri,
+            ..Default::default()
+        }
+    }
+
     fn record(&mut self, ts: i64, rel_path: &str) {
         self.all.update(ts, rel_path);
         let lower = rel_path.replace('\\', "/").to_ascii_lowercase();
         let is_tauri_shell = lower.starts_with("src-tauri/");
-        let is_frontend = is_frontend_rel_path(&lower);
-        let is_rust_core = !is_tauri_shell && is_rust_core_rel_path(&lower);
+        let is_frontend = if self.rust_in_src_tauri {
+            !is_tauri_shell && is_frontend_rel_path(&lower)
+        } else {
+            is_frontend_rel_path(&lower)
+        };
+        let is_rust_core = if self.rust_in_src_tauri {
+            is_tauri_shell
+                && !lower.starts_with("src-tauri/gen/")
+                && !lower.starts_with("src-tauri/target/")
+                && is_rust_file_or_manifest(&lower)
+        } else {
+            !is_tauri_shell && is_rust_core_rel_path(&lower)
+        };
 
         if is_rust_core {
             self.rust_core.update(ts, rel_path);
@@ -1610,25 +1649,61 @@ fn resolve_mcp_binary_target(root_dir: &Path, raw_cmd: &str) -> Option<PathBuf> 
         return Some(root_dir.join(cleaned));
     }
 
-    // 若 mcp_config.json 通过 node 引导脚本拉起纯 Rust MCP 二进制（如 agy-scenes），从根 Cargo.toml 找 *-mcp bin
+    // 若 mcp_config.json 通过 node 引导脚本拉起纯 Rust MCP 二进制（如 agy-scenes 或 src-tauri 独立工程），从 Cargo.toml 找 *-mcp bin
     if matches!(lower.as_str(), "node" | "node.exe")
-        && let Some(mcp_bin) = find_cargo_mcp_bin_name(root_dir)
+        && let Some(mcp_bin) = find_cargo_mcp_bin(root_dir)
     {
-        let target_rel = root_dir
-            .join("target")
-            .join("release")
-            .join(format!("{mcp_bin}.exe"));
-        if target_rel.is_file() {
-            return Some(target_rel);
+        let exe_name = format!("{}.exe", mcp_bin.name);
+        let candidates = [
+            mcp_bin.release_exe_path.clone(),
+            root_dir.join("target").join("release").join(&exe_name),
+            root_dir
+                .join("src-tauri")
+                .join("target")
+                .join("release")
+                .join(&exe_name),
+            root_dir.join("bin").join(&exe_name),
+        ];
+        if let Some(existing) = candidates.into_iter().find(|p| p.is_file()) {
+            return Some(existing);
         }
-        let bin_dir = root_dir.join("bin").join(format!("{mcp_bin}.exe"));
-        if bin_dir.is_file() {
-            return Some(bin_dir);
-        }
-        return Some(target_rel);
+        return Some(mcp_bin.release_exe_path);
     }
 
     None
+}
+
+#[derive(Debug, Clone)]
+struct CargoMcpBin {
+    name: String,
+    /// 无根 `Cargo.toml` 时需通过 `--manifest-path src-tauri/Cargo.toml` 构建
+    manifest_rel: Option<String>,
+    /// 标准 Release 二进制产物路径
+    release_exe_path: PathBuf,
+}
+
+impl CargoMcpBin {
+    fn cargo_build_args(&self, release: bool) -> Vec<String> {
+        let mut args = vec!["build".to_string()];
+        if release {
+            args.push("--release".to_string());
+        }
+        if let Some(ref manifest) = self.manifest_rel {
+            args.push("--manifest-path".to_string());
+            args.push(manifest.clone());
+        }
+        args.push("--bin".to_string());
+        args.push(self.name.clone());
+        args
+    }
+
+    fn cargo_build_cmd(&self, release: bool) -> String {
+        format!("cargo {}", self.cargo_build_args(release).join(" "))
+    }
+}
+
+fn rust_lives_in_src_tauri(root_dir: &Path) -> bool {
+    !root_dir.join("Cargo.toml").is_file() && root_dir.join("src-tauri/Cargo.toml").is_file()
 }
 
 fn tauri_has_custom_protocol_feature(root_dir: &Path) -> bool {
@@ -1650,8 +1725,9 @@ fn infer_dual_host_tauri_mcp_build_config(
     if !root_dir.join("mcp_config.json").is_file() {
         return None;
     }
-    let mcp_bin = find_cargo_mcp_bin_name(root_dir)?;
-    if !tauri_has_custom_protocol_feature(root_dir) {
+    let mcp_bin = find_cargo_mcp_bin(root_dir)?;
+    let has_custom_protocol = tauri_has_custom_protocol_feature(root_dir);
+    if !has_custom_protocol && mcp_bin.manifest_rel.is_none() {
         return None;
     }
 
@@ -1672,11 +1748,15 @@ fn infer_dual_host_tauri_mcp_build_config(
             }
         }
     }
-    steps.push(format!("cargo build --release --bin {mcp_bin}"));
-    steps.push(
-        "cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol"
-            .to_string(),
-    );
+    steps.push(mcp_bin.cargo_build_cmd(true));
+    if has_custom_protocol {
+        steps.push(
+            "cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol"
+                .to_string(),
+        );
+    } else {
+        steps.push("cargo build --release --manifest-path src-tauri/Cargo.toml".to_string());
+    }
 
     let mut script = String::new();
     for (idx, step) in steps.iter().enumerate() {
@@ -1740,8 +1820,8 @@ fn infer_standalone_tauri_full_build_config(
     })
 }
 
-fn find_cargo_mcp_bin_name(root_dir: &Path) -> Option<String> {
-    let raw = fs::read_to_string(root_dir.join("Cargo.toml")).ok()?;
+fn first_mcp_bin_in_toml(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
     let val: toml::Value = toml::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
     if let Some(bins) = val.get("bin").and_then(|b| b.as_array()) {
         for bin in bins {
@@ -1752,6 +1832,82 @@ fn find_cargo_mcp_bin_name(root_dir: &Path) -> Option<String> {
             }
         }
     }
+    None
+}
+
+fn find_cargo_mcp_bin(root_dir: &Path) -> Option<CargoMcpBin> {
+    let root_toml_path = root_dir.join("Cargo.toml");
+    let mut root_is_workspace = false;
+    if let Ok(raw) = fs::read_to_string(&root_toml_path)
+        && let Ok(val) = toml::from_str::<toml::Value>(raw.trim_start_matches('\u{feff}'))
+    {
+        root_is_workspace = val.get("workspace").is_some();
+        if let Some(bins) = val.get("bin").and_then(|b| b.as_array()) {
+            for bin in bins {
+                if let Some(name) = bin.get("name").and_then(|n| n.as_str())
+                    && is_mcp_bin_stem(&name.to_ascii_lowercase())
+                {
+                    return Some(CargoMcpBin {
+                        name: name.to_string(),
+                        manifest_rel: None,
+                        release_exe_path: root_dir
+                            .join("target")
+                            .join("release")
+                            .join(format!("{name}.exe")),
+                    });
+                }
+            }
+        }
+        if let Some(members) = val
+            .get("workspace")
+            .and_then(|w| w.get("members"))
+            .and_then(|m| m.as_array())
+        {
+            for member in members {
+                let Some(rel) = member.as_str() else {
+                    continue;
+                };
+                if rel.contains('*') || rel == "." {
+                    continue;
+                }
+                if let Some(name) = first_mcp_bin_in_toml(&root_dir.join(rel).join("Cargo.toml")) {
+                    return Some(CargoMcpBin {
+                        name: name.clone(),
+                        manifest_rel: None,
+                        release_exe_path: root_dir
+                            .join("target")
+                            .join("release")
+                            .join(format!("{name}.exe")),
+                    });
+                }
+            }
+        }
+    }
+
+    // 兜底检查标准 Tauri v2 独立布局：无根 Cargo.toml，Rust MCP 二进制定义在 src-tauri/Cargo.toml
+    let tauri_toml_path = root_dir.join("src-tauri/Cargo.toml");
+    if let Some(name) = first_mcp_bin_in_toml(&tauri_toml_path) {
+        if root_is_workspace {
+            return Some(CargoMcpBin {
+                name: name.clone(),
+                manifest_rel: None,
+                release_exe_path: root_dir
+                    .join("target")
+                    .join("release")
+                    .join(format!("{name}.exe")),
+            });
+        }
+        return Some(CargoMcpBin {
+            name: name.clone(),
+            manifest_rel: Some("src-tauri/Cargo.toml".to_string()),
+            release_exe_path: root_dir
+                .join("src-tauri")
+                .join("target")
+                .join("release")
+                .join(format!("{name}.exe")),
+        });
+    }
+
     None
 }
 
@@ -1885,10 +2041,19 @@ fn first_tauri_cargo_bin_name(root_dir: &Path) -> Option<String> {
     let raw = fs::read_to_string(root_dir.join("src-tauri/Cargo.toml")).ok()?;
     let val: toml::Value = toml::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
     if let Some(bins) = val.get("bin").and_then(|b| b.as_array()) {
-        for b in bins {
-            if let Some(name) = b.get("name").and_then(|n| n.as_str()) {
-                return Some(name.to_string());
-            }
+        if let Some(name) = bins
+            .iter()
+            .filter_map(|b| b.get("name").and_then(|n| n.as_str()))
+            .find(|name| !is_mcp_bin_stem(&name.to_ascii_lowercase()))
+        {
+            return Some(name.to_string());
+        }
+        if let Some(name) = bins
+            .iter()
+            .filter_map(|b| b.get("name").and_then(|n| n.as_str()))
+            .next()
+        {
+            return Some(name.to_string());
         }
     }
     val.get("package")
@@ -2123,19 +2288,21 @@ fn collect_cargo_bin_names(dir: &Path) -> HashSet<String> {
 }
 
 fn scan_source_scopes(root_dir: &Path) -> SourceScopeTimes {
-    let mut scopes = SourceScopeTimes::default();
+    let mut scopes = SourceScopeTimes::new(rust_lives_in_src_tauri(root_dir));
 
     const WATCH_FILES: &[&str] = &[
         "Cargo.toml",
         "Cargo.lock",
         "build.rs",
         "src-tauri/Cargo.toml",
+        "src-tauri/Cargo.lock",
         "src-tauri/tauri.conf.json",
         "src-tauri/build.rs",
         "tauri.conf.json",
         "package.json",
         "tsconfig.json",
         "index.html",
+        "app.html",
         "ui/index.html",
         "vite.config.ts",
         "vite.config.js",
@@ -2298,6 +2465,7 @@ pub fn is_build_relevant_rel_path(rel_path: &str) -> bool {
             | "mcp_config.json"
             | "plugin.json"
             | "index.html"
+            | "app.html"
     ) {
         return true;
     }
@@ -2329,7 +2497,7 @@ fn is_frontend_rel_path(lower: &str) -> bool {
     let file_name = lower.rsplit('/').next().unwrap_or(lower);
     if matches!(
         file_name,
-        "package.json" | "tsconfig.json" | "index.html"
+        "package.json" | "tsconfig.json" | "index.html" | "app.html"
     ) || file_name.starts_with("vite.")
     {
         return true;
@@ -2338,6 +2506,15 @@ fn is_frontend_rel_path(lower: &str) -> bool {
         ".ts", ".tsx", ".js", ".jsx", ".css", ".scss", ".less", ".html", ".vue", ".svelte",
     ];
     FRONTEND_EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
+fn is_rust_file_or_manifest(lower: &str) -> bool {
+    let file_name = lower.rsplit('/').next().unwrap_or(lower);
+    matches!(file_name, "cargo.toml" | "cargo.lock" | "build.rs")
+        || lower.ends_with(".rs")
+        || lower.ends_with(".wgsl")
+        || lower.ends_with(".glsl")
+        || lower.ends_with(".hlsl")
 }
 
 fn is_rust_core_rel_path(lower: &str) -> bool {
@@ -2399,6 +2576,7 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
         "build.rs",
         "src-tauri/src",
         "src-tauri/Cargo.toml",
+        "src-tauri/Cargo.lock",
         "src-tauri/tauri.conf.json",
         "src-tauri/build.rs",
         "src-tauri/capabilities",
@@ -2414,6 +2592,7 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
         "package.json",
         "tsconfig.json",
         "index.html",
+        "app.html",
         "vite.config.ts",
         "vite.desktop.config.ts",
         "vite.agy.config.ts",
@@ -2429,30 +2608,43 @@ fn inspect_git_source_state(root_dir: &Path, scopes: &mut SourceScopeTimes) -> G
     let all_paths = existing_rel_paths(root_dir, &all_candidates);
     state.source_commit_time = git_latest_commit_time_for_paths(root_dir, &all_paths);
 
-    let mut rust_candidates = vec!["src", "crates", "shared", "build.rs", "Cargo.toml", "Cargo.lock"];
+    let rust_in_src_tauri = rust_lives_in_src_tauri(root_dir);
+    let mut rust_candidates = if rust_in_src_tauri {
+        vec![
+            "src-tauri/src",
+            "src-tauri/Cargo.toml",
+            "src-tauri/Cargo.lock",
+            "src-tauri/build.rs",
+        ]
+    } else {
+        vec!["src", "crates", "shared", "build.rs", "Cargo.toml", "Cargo.lock"]
+    };
     if embeds_games {
         rust_candidates.push("games");
     }
     let rust_paths = existing_rel_paths(root_dir, &rust_candidates);
     state.rust_commit_time = git_latest_commit_time_for_paths(root_dir, &rust_paths);
 
-    let ui_paths = existing_rel_paths(
-        root_dir,
-        &[
-            "ui/src",
-            "ui/index.html",
-            "frontend/src",
-            "web/src",
-            "client/src",
-            "package.json",
-            "tsconfig.json",
-            "index.html",
-            "vite.config.ts",
-            "vite.desktop.config.ts",
-            "vite.agy.config.ts",
-            "vite.mcp.config.ts",
-        ],
-    );
+    let mut ui_candidates = vec![
+        "ui/src",
+        "ui/index.html",
+        "frontend/src",
+        "web/src",
+        "client/src",
+        "package.json",
+        "tsconfig.json",
+        "index.html",
+        "app.html",
+        "vite.config.ts",
+        "vite.desktop.config.ts",
+        "vite.agy.config.ts",
+        "vite.mcp.config.ts",
+    ];
+    // 无根 Cargo.toml 的工程（如标准 Tauri v2 布局 agent-mgr 或纯 Node/Vite MCP），根目录 src/ 即前端源码目录
+    if !root_dir.join("Cargo.toml").is_file() {
+        ui_candidates.insert(0, "src");
+    }
+    let ui_paths = existing_rel_paths(root_dir, &ui_candidates);
     state.frontend_commit_time = git_latest_commit_time_for_paths(root_dir, &ui_paths);
 
     // 3. 只读扫描工作区脏改动，将未提交的源码改动直接纳入 mtime 与脏摘要（大型仓库即使触发遍历上限也能 100% 检出）
@@ -2956,5 +3148,100 @@ mod tests {
         assert!(build_rs_embeds_games(root));
         let info_embedded = check_app_freshness_full(&app);
         assert_eq!(info_embedded.status, BuildFreshnessStatus::Outdated);
+    }
+
+    #[test]
+    fn supports_src_tauri_only_tauri_mcp_layout_for_presets_freshness_and_legacy_upgrade() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("src-tauri/src/bin")).unwrap();
+        fs::create_dir_all(root.join("dist-mcp")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"agent-demo","version":"0.1.0","scripts":{"build":"vite build","build:mcp":"vite build --config vite.mcp.config.ts","tauri":"tauri"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("src/App.tsx"), "export const App = () => null;\n").unwrap();
+        fs::write(
+            root.join("src-tauri/Cargo.toml"),
+            "[package]\nname = \"agent-demo\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"agent-demo\"\npath = \"src/main.rs\"\n\n[[bin]]\nname = \"agent-demo-mcp\"\npath = \"src/bin/demo_mcp.rs\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"Agent Demo","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("src-tauri/src/lib.rs"), "pub fn v1() {}\n").unwrap();
+        fs::write(
+            root.join("mcp_config.json"),
+            r#"{"mcpServers":{"agent-demo":{"command":"node","args":["${PLUGIN_ROOT}/bin/launch-mcp.mjs"]}}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("dist-mcp/app.html"), "<html></html>").unwrap();
+
+        // 1. 即使无根 Cargo.toml 且走 node，仍应准确识别缺失的 src-tauri/target/release/agent-demo-mcp.exe
+        let app = make_tauri_mcp_entry(root, "node");
+        let missing = check_app_freshness_full(&app);
+        assert_eq!(missing.status, BuildFreshnessStatus::MissingRelease);
+        assert!(
+            missing
+                .artifacts
+                .iter()
+                .any(|a| a.label == "MCP 服务" && !a.exists && a.path.ends_with(r"src-tauri\target\release\agent-demo-mcp.exe")),
+            "artifacts={:?}",
+            missing.artifacts
+        );
+
+        // 2. 推荐构建预设必须携带 --manifest-path src-tauri/Cargo.toml --bin agent-demo-mcp
+        let presets = infer_build_presets(root, AppKind::TauriMcp, None);
+        let def = presets.iter().find(|p| p.id == "mcp_default").unwrap();
+        let def_cmd = def.config.args.last().unwrap();
+        assert!(def_cmd.contains("npm run build:mcp"), "cmd={def_cmd}");
+        assert!(
+            def_cmd.contains("cargo build --release --manifest-path src-tauri/Cargo.toml --bin agent-demo-mcp"),
+            "cmd={def_cmd}"
+        );
+
+        // 3. 遗留的纯前端 `npm run build:mcp` 应被判定需要自动升级
+        let stale_frontend_only = BuildConfig {
+            command: "npm".to_string(),
+            args: vec!["run".to_string(), "build:mcp".to_string()],
+            working_dir: Some(normalize_path_str(root)),
+        };
+        assert!(should_upgrade_legacy_build_config(
+            root,
+            AppKind::TauriMcp,
+            &stale_frontend_only
+        ));
+
+        // 4. 仅编 --bin agent-demo-mcp 时只覆盖 MCP 服务，不应误标为已构桌面端
+        let cov = classify_build_command_coverage(
+            "cargo build --release --manifest-path src-tauri/Cargo.toml --bin agent-demo-mcp",
+        );
+        assert!(cov.mcp_service);
+        assert!(!cov.desktop);
+
+        // 5. 补齐 MCP 产物后应转 UpToDate；修改 src-tauri/src/lib.rs 必须触发 MCP 服务过期
+        fs::create_dir_all(root.join("src-tauri/target/release")).unwrap();
+        fs::write(
+            root.join("src-tauri/target/release/agent-demo-mcp.exe"),
+            b"MZ",
+        )
+        .unwrap();
+        let fresh = check_app_freshness_full(&app);
+        assert_eq!(fresh.status, BuildFreshnessStatus::UpToDate);
+
+        thread::sleep(Duration::from_secs(3));
+        fs::write(root.join("src-tauri/src/lib.rs"), "pub fn v2() {}\n").unwrap();
+        let rust_stale = check_app_freshness_full(&app);
+        assert_eq!(rust_stale.status, BuildFreshnessStatus::Outdated);
+        assert!(
+            rust_stale
+                .artifacts
+                .iter()
+                .any(|a| a.label == "MCP 服务" && a.is_stale)
+        );
     }
 }
