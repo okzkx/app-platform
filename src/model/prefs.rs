@@ -5,6 +5,35 @@ use serde::{Deserialize, Serialize};
 pub const MIN_UI_ZOOM: f64 = 0.8;
 pub const MAX_UI_ZOOM: f64 = 1.5;
 pub const DEFAULT_UI_ZOOM: f64 = 1.0;
+pub const DEFAULT_UPDATE_PROXY: &str = "https://gh-proxy.com/";
+
+/// 自动更新通道：稳定版仅接收正式版本，测试版同时接收预发布版本（如 `0.2.0-beta.1`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+/// 自动更新下载线路策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateRoute {
+    /// 优先 GitHub 直连，失败时自动回退加速代理（私有仓库自动启用鉴权 API）
+    #[default]
+    Auto,
+    /// 仅连接 GitHub 官方接口与下载地址
+    Direct,
+    /// 仅通过配置的 HTTPS 加速代理访问公开 Release
+    Proxy,
+}
+
+impl UpdateRoute {
+    pub fn uses_proxy(self) -> bool {
+        matches!(self, Self::Auto | Self::Proxy)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -95,6 +124,15 @@ pub struct AppPreferences {
     pub mcp_keepalive_limit: usize,
     pub mcp_data_dir_mode: McpDataDirMode,
     pub poll_interval_ms: u64,
+    pub auto_check_updates: bool,
+    pub auto_download_updates: bool,
+    pub update_notify: bool,
+    pub show_whats_new_after_update: bool,
+    pub update_channel: UpdateChannel,
+    pub update_route: UpdateRoute,
+    pub update_proxy: String,
+    pub dismissed_update_version: Option<String>,
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for AppPreferences {
@@ -118,6 +156,15 @@ impl Default for AppPreferences {
             mcp_keepalive_limit: 5,
             mcp_data_dir_mode: McpDataDirMode::ShareNative,
             poll_interval_ms: 1500,
+            auto_check_updates: true,
+            auto_download_updates: true,
+            update_notify: true,
+            show_whats_new_after_update: true,
+            update_channel: UpdateChannel::Stable,
+            update_route: UpdateRoute::Auto,
+            update_proxy: DEFAULT_UPDATE_PROXY.to_string(),
+            dismissed_update_version: None,
+            last_seen_version: None,
         }
     }
 }
@@ -256,5 +303,19 @@ mod tests {
         let from_legacy: AppPreferences =
             serde_json::from_str(r#"{"theme":"warm_beige"}"#).unwrap();
         assert_eq!(from_legacy.theme, ThemeId::CleanWhite);
+    }
+
+    #[test]
+    fn defaults_update_preferences_for_legacy_json() {
+        let parsed: AppPreferences = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert!(parsed.auto_check_updates);
+        assert!(parsed.auto_download_updates);
+        assert!(parsed.update_notify);
+        assert!(parsed.show_whats_new_after_update);
+        assert_eq!(parsed.update_channel, UpdateChannel::Stable);
+        assert_eq!(parsed.update_route, UpdateRoute::Auto);
+        assert_eq!(parsed.update_proxy, DEFAULT_UPDATE_PROXY);
+        assert_eq!(parsed.dismissed_update_version, None);
+        assert_eq!(parsed.last_seen_version, None);
     }
 }
