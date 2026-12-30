@@ -4012,7 +4012,7 @@
 }
 
 .ap-root .ap-update-dialog-body {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   padding: 14px 18px;

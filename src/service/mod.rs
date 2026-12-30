@@ -1666,6 +1666,7 @@ mod tests {
 
         let closed = svc.graceful_close_work_set("ws_dev").unwrap();
         assert_eq!(closed.len(), 2);
+        let _ = svc.kill_app_process_tree(&app_id, None);
 
         let after = svc.remove_work_set("ws_dev").unwrap();
         assert!(after.work_sets.is_empty());

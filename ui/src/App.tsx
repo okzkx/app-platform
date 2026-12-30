@@ -464,7 +464,7 @@ export const App: React.FC<AppProps> = ({
     };
   }, [loadBootstrap, transport]);
 
-  // 发现新版本或下载校验就绪后，每个版本至多在右下角轻提示一次（参考 Argus）
+  // 发现新版本或下载校验就绪后，每个版本至多在右下角轻提示一次（参考 Argus；设置面板或更新弹窗打开时暂不叠加遮挡）
   useEffect(() => {
     if (!prefsLoaded || !prefs.updateNotify) return;
     const ver = updateStatus.version;
@@ -476,6 +476,9 @@ export const App: React.FC<AppProps> = ({
       announcedUpdateVersionRef.current = ver;
       return;
     }
+    if (settingsOpen) {
+      return;
+    }
     announcedUpdateVersionRef.current = ver;
     setUpdateNoticeOpen(true);
   }, [
@@ -485,6 +488,7 @@ export const App: React.FC<AppProps> = ({
     updateStatus.state,
     updateStatus.version,
     updateDialogState.open,
+    settingsOpen,
   ]);
 
   const handleCheckUpdateNow = useCallback(async () => {
@@ -1927,7 +1931,7 @@ export const App: React.FC<AppProps> = ({
       />
 
       <UpdateNoticeToast
-        open={updateNoticeOpen && !updateDialogState.open}
+        open={updateNoticeOpen && !updateDialogState.open && !settingsOpen}
         status={updateStatus}
         installing={installingUpdate}
         onViewDetails={() => {
