@@ -572,7 +572,8 @@ impl AppPlatformService {
                 }
             }
 
-            let root_path = Path::new(&app.root_path);
+            let root_buf = PathBuf::from(&app.root_path);
+            let root_path = root_buf.as_path();
             if root_path.is_dir() {
                 // 若用户尚未手动自定义别名（name == original_name），同步采用「README 标题 -> 主 .exe 名」命名规则
                 let fallback_plugin = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
@@ -1494,6 +1495,61 @@ pub fn resolve_terminal_dir(path: &Path) -> Result<PathBuf> {
     Ok(parent.to_path_buf())
 }
 
+fn sync_mcp_meta_from_disk(app: &mut AppEntry, root_path: &Path) -> bool {
+    if app.kind != AppKind::TauriMcp {
+        return false;
+    }
+    let mcp_path = root_path.join("mcp_config.json");
+    let Ok(raw) = std::fs::read_to_string(&mcp_path) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    else {
+        return false;
+    };
+    let Some(servers) = json.get("mcpServers").and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    let Some((server_name, server_cfg)) = servers.iter().next() else {
+        return false;
+    };
+    let Some(command) = server_cfg
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let args: Vec<String> = server_cfg
+        .get("args")
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let Some(ref mut mcp) = app.mcp else {
+        return false;
+    };
+    let mut changed = false;
+    if mcp.server_name != *server_name {
+        mcp.server_name = server_name.clone();
+        changed = true;
+    }
+    if mcp.command != command {
+        mcp.command = command.to_string();
+        changed = true;
+    }
+    if mcp.args != args {
+        mcp.args = args;
+        changed = true;
+    }
+    changed
+}
+
 fn effective_icon_source(app: &AppEntry) -> String {
     if let Some(ref mcp) = app.mcp
         && let Some(ref exe) = mcp.standalone_exe
@@ -1610,6 +1666,7 @@ mod tests {
 
         let closed = svc.graceful_close_work_set("ws_dev").unwrap();
         assert_eq!(closed.len(), 2);
+        let _ = svc.kill_app_process_tree(&app_id, None);
 
         let after = svc.remove_work_set("ws_dev").unwrap();
         assert!(after.work_sets.is_empty());
@@ -1873,5 +1930,81 @@ mod tests {
         let found2 = boot2.registry.apps.iter().find(|a| a.id == a1.app.id).unwrap();
         assert_eq!(found2.name, "我的专属工作台");
         assert_eq!(found2.original_name, "开发平台");
+    }
+
+    #[test]
+    fn bootstrap_auto_syncs_mcp_config_and_upgrades_frontend_only_build_config() {
+        let state_tmp = TempDir::new().unwrap();
+        let ws_tmp = TempDir::new().unwrap();
+        let repo = ws_tmp.path().join("agent-mgr-sim");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("src-tauri/src")).unwrap();
+        std::fs::write(
+            repo.join("package.json"),
+            r#"{"name":"agent-mgr-sim","version":"0.1.0","scripts":{"build:mcp":"vite build --config vite.mcp.config.ts"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"Agent Sim","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src-tauri/Cargo.toml"),
+            "[package]\nname = \"agent-sim\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"agent-sim-mcp\"\npath = \"src/main.rs\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("mcp_config.json"),
+            r#"{"mcpServers":{"agent-sim":{"command":"node","args":["${PLUGIN_ROOT}/bin/launch-mcp.mjs"]}}}"#,
+        )
+        .unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        let added = svc.add_app_from_path(&repo.to_string_lossy(), None, None).unwrap();
+
+        // 模拟旧版清册遗留的纯前端 buildConfig（npm run build:mcp）
+        let mut stale = added.app.clone();
+        stale.build_config = Some(BuildConfig {
+            command: "npm".to_string(),
+            args: vec!["run".to_string(), "build:mcp".to_string()],
+            working_dir: Some(normalize_path_str(&repo)),
+        });
+        svc.update_app(stale).unwrap();
+
+        // 仓库后续升级为直启纯 Rust MCP 二进制 + 增量构建脚本
+        std::fs::create_dir_all(repo.join("scripts")).unwrap();
+        std::fs::write(
+            repo.join("scripts/build-release.ps1"),
+            "param(\n  [string[]]$Target = @('all')\n)\n$valid = @('ui', 'agy', 'mcp', 'desktop')\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("mcp_config.json"),
+            r#"{"mcpServers":{"agent-sim":{"command":"./src-tauri/target/release/agent-sim-mcp.exe","args":["--plugin-root=${PLUGIN_ROOT}","--data_dir=${PLUGIN_DATA}"]}}}"#,
+        )
+        .unwrap();
+
+        let boot = svc.bootstrap().unwrap();
+        let healed = boot
+            .registry
+            .apps
+            .iter()
+            .find(|a| a.id == added.app.id)
+            .unwrap();
+        assert_eq!(
+            healed.mcp.as_ref().unwrap().command,
+            "./src-tauri/target/release/agent-sim-mcp.exe"
+        );
+        let bc = healed.build_config.as_ref().unwrap();
+        assert!(
+            bc.args.iter().any(|a| a.contains("scripts/build-release.ps1")),
+            "expected upgraded build-release.ps1 config, got {bc:?}"
+        );
+        assert!(bc.args.iter().any(|a| a == "agy,mcp"), "got {bc:?}");
     }
 }

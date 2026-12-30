@@ -320,3 +320,60 @@ export const IconFilter: React.FC<IconProps> = ({ size = 12, className }) => (
     />
   </svg>
 );
+
+export const IconDownload: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M8 2.4V10.4M4.8 7.5L8 10.7L11.2 7.5M2.6 12.8H13.4"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const IconShieldCheck: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M8 1.9L13.1 4V7.8C13.1 10.9 10.9 13.1 8 14.1C5.1 13.1 2.9 10.9 2.9 7.8V4L8 1.9Z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M5.6 8.1L7.3 9.8L10.6 6.4"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const IconSparkles: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M8 2.2L9.2 5.9L12.9 7.1L9.2 8.3L8 12L6.8 8.3L3.1 7.1L6.8 5.9L8 2.2Z"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12.7 10.6L13.2 12L14.6 12.5L13.2 13L12.7 14.4L12.2 13L10.8 12.5L12.2 12L12.7 10.6Z"
+      fill="currentColor"
+    />
+  </svg>
+);
+
+export const IconChevronDown: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M4.2 6.2L8 10L11.8 6.2"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

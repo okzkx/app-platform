@@ -6,7 +6,9 @@ import type { HostBridge } from './host/types';
 import type { AppPlatformTransport } from './transport';
 import {
   DEFAULT_PREFERENCES,
+  DEFAULT_UPDATE_AUTH_STATUS,
   EMPTY_RUNTIME_OVERVIEW,
+  EMPTY_UPDATE_STATUS,
   type AppPreferences,
   type AppRegistryData,
 } from './types';
@@ -356,8 +358,34 @@ function createMockHarness(
       message: '工作集已启动',
     })),
     gracefulCloseWorkSet: vi.fn(async () => []),
+    updateGetStatus: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateCheckNow: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateDownloadNow: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateCancelDownload: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateInstallNow: vi.fn(async () => ({
+      started: false,
+      cancelled: false,
+      shouldExit: false,
+      message: '',
+    })),
+    updateOpenReleasePage: vi.fn(async () => {}),
+    updateRevealInstaller: vi.fn(async () => {}),
+    updateDismissVersion: vi.fn(async (ver?: string | null) => {
+      prefs = { ...prefs, dismissedUpdateVersion: ver ?? null };
+      return structuredClone(prefs);
+    }),
+    updateGetAuthStatus: vi.fn(async () => structuredClone(DEFAULT_UPDATE_AUTH_STATUS)),
+    updateSaveToken: vi.fn(async () => ({
+      hasToken: true,
+      source: 'saved' as const,
+      hint: '已保存个人访问令牌',
+    })),
+    updateClearToken: vi.fn(async () => structuredClone(DEFAULT_UPDATE_AUTH_STATUS)),
+    updateGetChangelog: vi.fn(async () => []),
     subscribeRuntimeSnapshot: vi.fn(() => () => {}),
     subscribeLogLines: vi.fn(() => () => {}),
+    subscribeUpdateStatus: vi.fn(() => () => {}),
+    subscribeOpenUpdateDialog: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),
   };
 
@@ -1063,5 +1091,96 @@ describe('App workbench shell', () => {
     // 按 Escape 关闭筛选浮层
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('menu', { name: '按类型筛选' })).not.toBeInTheDocument();
+  });
+
+  it('handles Argus-style update discovery, SettingsPanel updates tab, custom proxy validation, StatusBar context dismiss, and UAC cancel', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0, 'app_bevy', 'workbench');
+    const emitter: { fn: ((st: import('./types').UpdateStatus) => void) | null } = { fn: null };
+    transport.subscribeUpdateStatus = vi.fn((cb) => {
+      emitter.fn = cb;
+      return () => {
+        emitter.fn = null;
+      };
+    });
+    transport.updateInstallNow = vi.fn(async () => ({
+      started: false,
+      cancelled: true,
+      shouldExit: false,
+      message: '已取消管理员授权，本次未安装',
+    }));
+
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'v0.1.0' })).toBeInTheDocument();
+    });
+
+    // 1. 打开设置面板「应用更新」分类，测试通道/线路切换、非法代理拦阻与合法自定义代理保存
+    fireEvent.click(screen.getByRole('button', { name: '设置面板' }));
+    fireEvent.click(screen.getByRole('tab', { name: /应用更新/ }));
+    expect(screen.getByLabelText('更新通道')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('更新通道'), { target: { value: 'beta' } });
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ updateChannel: 'beta' }),
+    );
+
+    fireEvent.change(screen.getByLabelText('GitHub 加速代理'), {
+      target: { value: '__custom__' },
+    });
+    const proxyInput = screen.getByLabelText('自定义加速代理地址');
+    fireEvent.change(proxyInput, { target: { value: 'http://insecure.example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存代理' }));
+    expect(screen.getByText(/请输入合法的 https:\/\/ 代理前缀/)).toBeInTheDocument();
+
+    fireEvent.change(proxyInput, { target: { value: 'https://mirror.example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存代理' }));
+    expect(transport.savePreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ updateProxy: 'https://mirror.example.com/' }),
+    );
+
+    // 2. 模拟后端推送已下载并校验通过的新版本事件 -> 右下角提醒卡出现 + 状态栏变为「安装 v0.2.0」
+    fireEvent.click(screen.getByRole('button', { name: '关闭设置面板' }));
+    emitter.fn?.({
+      ...EMPTY_UPDATE_STATUS,
+      state: 'ready',
+      currentVersion: '0.1.0',
+      version: '0.2.0',
+      releases: [
+        { version: '0.2.0', date: '2026-12-30', notes: '### 新功能\n- 自动更新闭环' },
+      ],
+      received: 12_500_000,
+      total: 12_500_000,
+      source: 'GitHub',
+      portable: false,
+      sha256: 'a'.repeat(64),
+      verified: true,
+      installerName: 'app-platform_0.2.0_x64-setup.exe',
+      installerPath: 'C:\\Temp\\app-platform_0.2.0_x64-setup.exe',
+      releaseUrl: 'https://github.com/okzkx/app-platform/releases/tag/v0.2.0',
+      checksEnded: 1,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '安装 v0.2.0' })).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: '新版本提醒' })).toBeInTheDocument();
+    });
+
+    // 3. 在右下角提醒卡点击「重启并更新」并验证 UAC 取消友好提示（无报错）
+    const notice = screen.getByRole('status', { name: '新版本提醒' });
+    fireEvent.click(within(notice).getByRole('button', { name: '重启并更新' }));
+    await waitFor(() => {
+      expect(transport.updateInstallNow).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('已取消管理员授权，本次未安装')).toBeInTheDocument();
+    });
+
+    // 4. 右键状态栏「安装 v0.2.0」选择「此版本不再提醒」-> 状态栏回退 v0.1.0 并持久化忽略版本
+    fireEvent.contextMenu(screen.getByRole('button', { name: '安装 v0.2.0' }));
+    const ctxMenu = screen.getByRole('menu', { name: '版本与更新菜单' });
+    fireEvent.click(within(ctxMenu).getByRole('menuitem', { name: '此版本不再提醒' }));
+    await waitFor(() => {
+      expect(transport.updateDismissVersion).toHaveBeenCalledWith('0.2.0');
+      expect(screen.getByRole('button', { name: 'v0.1.0' })).toBeInTheDocument();
+    });
   });
 });

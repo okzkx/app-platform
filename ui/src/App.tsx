@@ -33,6 +33,8 @@ import { SettingsPanel, type SettingsSection } from './components/SettingsPanel'
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
+import { UpdateDialog, type UpdateDialogMode } from './components/UpdateDialog';
+import { UpdateNoticeToast } from './components/UpdateNoticeToast';
 import { WorkSetModal } from './components/WorkSetModal';
 import type { AppContextMenuCallbacks } from './components/appContextMenu';
 import { defaultHostBridge } from './host/tauriHostBridge';
@@ -48,7 +50,9 @@ import {
 import {
   DEFAULT_PREFERENCES,
   DEFAULT_UI_ZOOM,
+  DEFAULT_UPDATE_AUTH_STATUS,
   EMPTY_RUNTIME_OVERVIEW,
+  EMPTY_UPDATE_STATUS,
   UI_ZOOM_STEP,
   appKindLabel,
   clampUiZoom,
@@ -61,9 +65,12 @@ import {
   type BuildJobState,
   type FreshnessInfo,
   type MainView,
+  type ReleaseEntry,
   type RuntimeOverviewSnapshot,
   type SidebarFilter,
   type SidebarSort,
+  type UpdateAuthStatus,
+  type UpdateStatus,
 } from './types';
 
 interface AppProps {
@@ -96,6 +103,17 @@ export const App: React.FC<AppProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('all');
   const initialOpenSettingsRef = useRef(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(EMPTY_UPDATE_STATUS);
+  const [updateAuth, setUpdateAuth] = useState<UpdateAuthStatus>(DEFAULT_UPDATE_AUTH_STATUS);
+  const [currentChangelog, setCurrentChangelog] = useState<ReleaseEntry[]>([]);
+  const [updateDialogState, setUpdateDialogState] = useState<{
+    open: boolean;
+    mode: UpdateDialogMode;
+  }>({ open: false, mode: 'update' });
+  const [updateNoticeOpen, setUpdateNoticeOpen] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const announcedUpdateVersionRef = useRef<string | null>(null);
+  const whatsNewCheckedRef = useRef(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
@@ -366,16 +384,53 @@ export const App: React.FC<AppProps> = ({
     try {
       const payload = await transport.bootstrap();
       setRegistry(payload.registry);
-      setPrefs({
+      const normalizedPrefs: AppPreferences = {
+        ...DEFAULT_PREFERENCES,
         ...payload.preferences,
         theme: normalizeThemeId(payload.preferences.theme),
-      });
+      };
+      setPrefs(normalizedPrefs);
       setDataDir(payload.dataDir);
-      if (payload.version) setAppVersion(payload.version);
+      const ver = payload.version || '0.1.0';
+      setAppVersion(ver);
+      if (payload.updateStatus) {
+        setUpdateStatus(payload.updateStatus);
+      }
+      if (payload.updateAuth) {
+        setUpdateAuth(payload.updateAuth);
+      }
+      if (payload.currentChangelog) {
+        setCurrentChangelog(payload.currentChangelog);
+      }
       if (payload.openSettings && !initialOpenSettingsRef.current) {
         initialOpenSettingsRef.current = true;
-        setSettingsSection('all');
+        const sec = payload.openSettingsSection;
+        const validSec: SettingsSection =
+          sec === 'appearance' ||
+          sec === 'window' ||
+          sec === 'performance' ||
+          sec === 'updates' ||
+          sec === 'system'
+            ? sec
+            : 'all';
+        setSettingsSection(validSec);
         setSettingsOpen(true);
+      }
+
+      // 更新后首次打开窗口展示本版本更新内容（每个版本至多弹一次）
+      if (!whatsNewCheckedRef.current) {
+        whatsNewCheckedRef.current = true;
+        const upgraded =
+          Boolean(payload.launchedAfterUpdate) ||
+          (Boolean(normalizedPrefs.lastSeenVersion) && normalizedPrefs.lastSeenVersion !== ver);
+        if (upgraded && normalizedPrefs.showWhatsNewAfterUpdate) {
+          setUpdateDialogState({ open: true, mode: 'whatsnew' });
+        }
+        if (normalizedPrefs.lastSeenVersion !== ver) {
+          const synced = { ...normalizedPrefs, lastSeenVersion: ver };
+          setPrefs(synced);
+          void transport.savePreferences(synced).catch(() => {});
+        }
       }
       setPrefsLoaded(true);
       refreshAllFreshness();
@@ -395,10 +450,165 @@ export const App: React.FC<AppProps> = ({
     const unsubRt = transport.subscribeRuntimeSnapshot((snap) => {
       setRuntime(snap);
     });
+    const unsubUpd = transport.subscribeUpdateStatus((st) => {
+      setUpdateStatus(st);
+    });
+    const unsubOpenUpd = transport.subscribeOpenUpdateDialog(() => {
+      setUpdateNoticeOpen(false);
+      setUpdateDialogState({ open: true, mode: 'update' });
+    });
     return () => {
       unsubRt();
+      unsubUpd();
+      unsubOpenUpd();
     };
   }, [loadBootstrap, transport]);
+
+  // 发现新版本或下载校验就绪后，每个版本至多在右下角轻提示一次（参考 Argus；设置面板或更新弹窗打开时暂不叠加遮挡）
+  useEffect(() => {
+    if (!prefsLoaded || !prefs.updateNotify) return;
+    const ver = updateStatus.version;
+    if (!ver) return;
+    if (updateStatus.state !== 'ready' && updateStatus.state !== 'available') return;
+    if (prefs.dismissedUpdateVersion === ver) return;
+    if (announcedUpdateVersionRef.current === ver) return;
+    if (updateDialogState.open) {
+      announcedUpdateVersionRef.current = ver;
+      return;
+    }
+    if (settingsOpen) {
+      return;
+    }
+    announcedUpdateVersionRef.current = ver;
+    setUpdateNoticeOpen(true);
+  }, [
+    prefsLoaded,
+    prefs.updateNotify,
+    prefs.dismissedUpdateVersion,
+    updateStatus.state,
+    updateStatus.version,
+    updateDialogState.open,
+    settingsOpen,
+  ]);
+
+  const handleCheckUpdateNow = useCallback(async () => {
+    try {
+      const st = await transport.updateCheckNow(null);
+      setUpdateStatus(st);
+      if (st.state === 'upToDate') {
+        showToast(`当前 v${st.currentVersion} 已是最新版本`, 'ok');
+      } else if (st.state === 'error' && st.error) {
+        showToast(`检查更新失败：${st.error}`, 'error');
+      } else if (st.state === 'available' || st.state === 'ready') {
+        setUpdateNoticeOpen(false);
+        setUpdateDialogState({ open: true, mode: 'update' });
+      }
+    } catch (e) {
+      showToast(`检查更新失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  }, [transport, showToast]);
+
+  const handleDownloadUpdateNow = useCallback(async () => {
+    try {
+      const st = await transport.updateDownloadNow();
+      setUpdateStatus(st);
+      if (st.state === 'ready' && st.version) {
+        showToast(`v${st.version} 下载完成并通过 SHA-256 校验`, 'ok');
+      }
+    } catch (e) {
+      showToast(`下载更新失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  }, [transport, showToast]);
+
+  const handleCancelDownloadUpdate = useCallback(async () => {
+    try {
+      const st = await transport.updateCancelDownload();
+      setUpdateStatus(st);
+      showToast('已暂停更新下载，保留断点可随时继续', 'info');
+    } catch (e) {
+      showToast(`暂停下载失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  }, [transport, showToast]);
+
+  const handleInstallUpdateNow = useCallback(async () => {
+    if (installingUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      const res = await transport.updateInstallNow();
+      if (res.cancelled) {
+        showToast(res.message || '已取消管理员授权，可稍后再次点击更新', 'info');
+      } else if (res.started) {
+        setUpdateNoticeOpen(false);
+        showToast(res.message || '已启动更新安装程序', 'ok');
+      } else {
+        showToast(res.message || '无法启动安装程序', 'error');
+      }
+    } catch (e) {
+      showToast(`启动安装程序失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }, [installingUpdate, transport, showToast]);
+
+  const handleOpenReleasePage = useCallback(() => {
+    void transport.updateOpenReleasePage().catch((e) => {
+      showToast(`打开 GitHub 发布页失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    });
+  }, [transport, showToast]);
+
+  const handleRevealInstaller = useCallback(() => {
+    void transport.updateRevealInstaller().catch((e) => {
+      showToast(`定位安装包缓存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    });
+  }, [transport, showToast]);
+
+  const handleDismissUpdateVersion = useCallback(
+    (ver: string) => {
+      setUpdateNoticeOpen(false);
+      void transport
+        .updateDismissVersion(ver)
+        .then((next) => {
+          setPrefs({ ...DEFAULT_PREFERENCES, ...next, theme: normalizeThemeId(next.theme) });
+          showToast(`已不再主动提醒 v${ver}（设置面板「应用更新」中仍可随时安装）`, 'info');
+        })
+        .catch(() => {});
+    },
+    [transport, showToast],
+  );
+
+  const handleSaveUpdateToken = useCallback(
+    async (token: string) => {
+      try {
+        const auth = await transport.updateSaveToken(token);
+        setUpdateAuth(auth);
+        showToast('已安全保存私有仓库访问令牌', 'ok');
+      } catch (e) {
+        showToast(`保存令牌失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+        throw e;
+      }
+    },
+    [transport, showToast],
+  );
+
+  const handleClearUpdateToken = useCallback(async () => {
+    try {
+      const auth = await transport.updateClearToken();
+      setUpdateAuth(auth);
+      showToast('已清除已保存的个人访问令牌', 'info');
+    } catch (e) {
+      showToast(`清除令牌失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  }, [transport, showToast]);
+
+  const handleOpenWhatsNew = useCallback(() => {
+    if (currentChangelog.length === 0) {
+      void transport
+        .updateGetChangelog()
+        .then(setCurrentChangelog)
+        .catch(() => {});
+    }
+    setUpdateDialogState({ open: true, mode: 'whatsnew' });
+  }, [currentChangelog.length, transport]);
 
   const runtimeByApp = useMemo(() => {
     const map: Record<string, AppRuntimeSnapshot> = {};
@@ -1392,6 +1602,7 @@ export const App: React.FC<AppProps> = ({
               onEmbeddedStopped={handleEmbeddedStopped}
               onRefreshRuntime={refreshRuntimeSafe}
               onBackToIntro={handleBackToIntro}
+              onStartBuild={handleStartBuildFromMenu}
             />
 
             {(prefs.activeView === 'manage' ||
@@ -1616,12 +1827,28 @@ export const App: React.FC<AppProps> = ({
         theme={prefs.theme}
         uiZoom={prefs.uiZoom}
         dataDir={dataDir}
+        version={appVersion}
+        updateStatus={updateStatus}
+        dismissedUpdateVersion={prefs.dismissedUpdateVersion}
         onOpenDataDir={dataDir ? () => handleOpenInExplorer(dataDir) : undefined}
         onCopyDataDir={dataDir ? () => handleCopyText(dataDir, '数据目录路径') : undefined}
         onOpenAppearanceSettings={() => {
           setSettingsSection('appearance');
           setSettingsOpen(true);
         }}
+        onOpenUpdateDialog={() => {
+          setUpdateNoticeOpen(false);
+          setUpdateDialogState({ open: true, mode: 'update' });
+        }}
+        onOpenWhatsNew={handleOpenWhatsNew}
+        onOpenUpdateSettings={() => {
+          setSettingsSection('updates');
+          setSettingsOpen(true);
+        }}
+        onCheckUpdate={() => void handleCheckUpdateNow()}
+        onDownloadUpdate={() => void handleDownloadUpdateNow()}
+        onInstallUpdate={() => void handleInstallUpdateNow()}
+        onDismissUpdateVersion={handleDismissUpdateVersion}
       />
 
       {addModalOpen && (
@@ -1657,7 +1884,22 @@ export const App: React.FC<AppProps> = ({
           version={appVersion}
           canZoomUi={hostBridge.canZoomUi}
           initialSection={settingsSection}
+          updateStatus={updateStatus}
+          updateAuth={updateAuth}
+          installingUpdate={installingUpdate}
           onUpdatePrefs={updatePrefs}
+          onCheckUpdate={() => void handleCheckUpdateNow()}
+          onDownloadUpdate={() => void handleDownloadUpdateNow()}
+          onCancelDownloadUpdate={() => void handleCancelDownloadUpdate()}
+          onInstallUpdate={() => void handleInstallUpdateNow()}
+          onOpenUpdateDialog={() => {
+            setUpdateNoticeOpen(false);
+            setUpdateDialogState({ open: true, mode: 'update' });
+          }}
+          onOpenWhatsNew={handleOpenWhatsNew}
+          onOpenReleasePage={handleOpenReleasePage}
+          onSaveUpdateToken={handleSaveUpdateToken}
+          onClearUpdateToken={handleClearUpdateToken}
           onOpenDataDir={() => {
             if (!dataDir) return;
             void transport
@@ -1670,6 +1912,44 @@ export const App: React.FC<AppProps> = ({
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      <UpdateDialog
+        open={updateDialogState.open}
+        mode={updateDialogState.mode}
+        status={updateStatus}
+        currentVersion={appVersion}
+        channel={prefs.updateChannel}
+        currentChangelog={currentChangelog}
+        installing={installingUpdate}
+        onDownload={() => void handleDownloadUpdateNow()}
+        onCancelDownload={() => void handleCancelDownloadUpdate()}
+        onInstall={() => void handleInstallUpdateNow()}
+        onOpenReleasePage={handleOpenReleasePage}
+        onRevealInstaller={handleRevealInstaller}
+        onDismissVersion={handleDismissUpdateVersion}
+        onClose={() => setUpdateDialogState((prev) => ({ ...prev, open: false }))}
+      />
+
+      <UpdateNoticeToast
+        open={updateNoticeOpen && !updateDialogState.open && !settingsOpen}
+        status={updateStatus}
+        installing={installingUpdate}
+        onViewDetails={() => {
+          setUpdateNoticeOpen(false);
+          setUpdateDialogState({ open: true, mode: 'update' });
+        }}
+        onPrimaryAction={() => {
+          if (updateStatus.state === 'ready') {
+            void handleInstallUpdateNow();
+          } else {
+            setUpdateNoticeOpen(false);
+            setUpdateDialogState({ open: true, mode: 'update' });
+            void handleDownloadUpdateNow();
+          }
+        }}
+        onDismissVersion={handleDismissUpdateVersion}
+        onClose={() => setUpdateNoticeOpen(false)}
+      />
 
       {mcpGuideOpen && activeApp && (
         <McpGuideModal
@@ -1756,6 +2036,16 @@ export const App: React.FC<AppProps> = ({
               case 'action:settings':
                 setSettingsSection('all');
                 setSettingsOpen(true);
+                break;
+              case 'action:update-settings':
+                setSettingsSection('updates');
+                setSettingsOpen(true);
+                break;
+              case 'action:check-update':
+                void handleCheckUpdateNow();
+                break;
+              case 'action:whats-new':
+                handleOpenWhatsNew();
                 break;
               case 'action:shortcuts':
                 setShortcutsOpen(true);
