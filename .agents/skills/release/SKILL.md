@@ -18,12 +18,12 @@ description: 按用户指定的版本号编译打包 app-platform 的 Windows x6
 
 ## 项目令牌配置与安全红线
 
-`scripts/publish-release.ps1` 按以下顺序静默加载项目令牌（仅驻留进程内存，绝不打印、不落日志、不写入 Git 配置）：
+`scripts/publish-release.ps1` 直接调用 GitHub Releases REST API（零外部 `gh` CLI 依赖），按以下顺序静默加载项目令牌（仅驻留进程内存，绝不打印、不落日志、不写入 Git 配置）：
 
 1. 环境变量 `APP_PLATFORM_RELEASE_TOKEN`
 2. 仓库根目录本地文件 `.env.release`（已被 `.gitignore` 忽略，模板见 `.env.release.example`，支持 `APP_PLATFORM_RELEASE_TOKEN=...` / `GITHUB_TOKEN=...` / `GH_TOKEN=...`）
 3. 环境变量 `GITHUB_TOKEN` 或 `GH_TOKEN`
-4. 本机已登录的 `gh` CLI 凭据（兜底）
+4. 本机已登录的 `gh` CLI 凭据（可选兜底）
 
 **安全红线**：
 - 严禁读取并打印 `.env.release` 内容或任何 Token 明文；
