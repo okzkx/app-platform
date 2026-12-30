@@ -9,6 +9,7 @@ use app_platform::cli::CliOptions;
 use app_platform::logging;
 use app_platform::model::{AppKind, DisplayRect, clamp_ui_zoom, sanitize_window_bounds};
 use app_platform::service::AppPlatformService;
+use app_platform::updater::UpdatePhase;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WindowEvent};
@@ -81,17 +82,60 @@ pub fn run(opts: CliOptions) {
             }));
 
             let rt_handle = app.handle().clone();
+            let rt_svc = svc_for_setup.clone();
             svc_for_setup.set_runtime_event_callback(Arc::new(move |snap| {
                 let _ = rt_handle.emit("ap://runtime-snapshot", &snap);
                 if let Some(tray) = rt_handle.tray_by_id("main-tray") {
+                    let upd = rt_svc.update_get_status();
+                    let upd_suffix = match (upd.state, upd.version.as_deref()) {
+                        (UpdatePhase::Ready, Some(v)) => format!(" · 新版本 v{v} 已就绪"),
+                        (UpdatePhase::Available, Some(v)) => format!(" · 发现新版本 v{v}"),
+                        _ => String::new(),
+                    };
                     let tip = format!(
-                        "app-platform · 运行 {} 应用 / {} 进程 / 内嵌 {}",
-                        snap.running_app_count, snap.total_process_count, snap.embedded_app_count
+                        "app-platform · 运行 {} 应用 / {} 进程 / 内嵌 {}{}",
+                        snap.running_app_count,
+                        snap.total_process_count,
+                        snap.embedded_app_count,
+                        upd_suffix
                     );
                     let _ = tray.set_tooltip(Some(tip));
                 }
             }));
             svc_for_setup.start_process_monitor();
+
+            let upd_handle = app.handle().clone();
+            let upd_svc = svc_for_setup.clone();
+            let last_tray_offer = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+            svc_for_setup.set_update_event_callback(Arc::new(move |status| {
+                let _ = upd_handle.emit("ap://update-status", &status);
+                let offer_ver = status
+                    .version
+                    .clone()
+                    .filter(|_| matches!(status.state, UpdatePhase::Ready | UpdatePhase::Available));
+                let mut changed = false;
+                if let Ok(mut guard) = last_tray_offer.lock()
+                    && *guard != offer_ver
+                {
+                    *guard = offer_ver.clone();
+                    changed = true;
+                }
+                if changed && let Some(tray) = upd_handle.tray_by_id("main-tray") {
+                    if let Ok(menu) = build_tray_menu(&upd_handle, &upd_svc, offer_ver.as_deref()) {
+                        let _ = tray.set_menu(Some(menu));
+                    }
+                    let snap = upd_svc.get_runtime_snapshot();
+                    let suffix = offer_ver
+                        .as_deref()
+                        .map(|v| format!(" · 新版本 v{v} 可用"))
+                        .unwrap_or_default();
+                    let _ = tray.set_tooltip(Some(format!(
+                        "app-platform · 运行 {} 应用 / {} 进程{}",
+                        snap.running_app_count, snap.total_process_count, suffix
+                    )));
+                }
+            }));
+            svc_for_setup.start_update_checker();
 
             setup_system_tray(app.handle(), &svc_for_setup, Arc::clone(&fq_for_setup));
 
@@ -187,6 +231,18 @@ pub fn run(opts: CliOptions) {
             commands::workset_remove,
             commands::workset_launch,
             commands::workset_graceful_close,
+            commands::update_get_status,
+            commands::update_check_now,
+            commands::update_download_now,
+            commands::update_cancel_download,
+            commands::update_install_now,
+            commands::update_open_release_page,
+            commands::update_reveal_installer,
+            commands::update_dismiss_version,
+            commands::update_get_auth_status,
+            commands::update_save_token,
+            commands::update_clear_token,
+            commands::update_get_changelog,
         ])
         .run(tauri::generate_context!())
         .expect("运行 app-platform Tauri 应用失败");
@@ -231,7 +287,7 @@ fn restore_window_bounds(window: &tauri::WebviewWindow, svc: &AppPlatformService
     }
 }
 
-fn persist_window_bounds(window: &tauri::WebviewWindow, svc: &AppPlatformService) {
+pub(crate) fn persist_window_bounds(window: &tauri::WebviewWindow, svc: &AppPlatformService) {
     if window.is_minimized().unwrap_or(false) {
         return;
     }
@@ -275,14 +331,21 @@ fn show_and_focus_main(app: &tauri::AppHandle, svc: &AppPlatformService) {
     }
 }
 
-fn setup_system_tray(
+fn build_tray_menu(
     app: &tauri::AppHandle,
     svc: &AppPlatformService,
-    force_quit: Arc<AtomicBool>,
-) {
+    offered_update_version: Option<&str>,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let mut builder = MenuBuilder::new(app);
     if let Ok(show_item) = MenuItemBuilder::with_id("tray_show", "显示主窗口").build(app) {
         builder = builder.item(&show_item);
+    }
+
+    if let Some(ver) = offered_update_version
+        && let Ok(upd_item) =
+            MenuItemBuilder::with_id("tray_update", format!("更新到 v{ver}")).build(app)
+    {
+        builder = builder.item(&upd_item);
     }
 
     let snap = svc.get_runtime_snapshot();
@@ -321,8 +384,21 @@ fn setup_system_tray(
     if let Ok(quit_item) = MenuItemBuilder::with_id("tray_quit", "彻底退出").build(app) {
         builder = builder.item(&quit_item);
     }
+    builder.build()
+}
 
-    let Ok(menu) = builder.build() else {
+fn setup_system_tray(
+    app: &tauri::AppHandle,
+    svc: &AppPlatformService,
+    force_quit: Arc<AtomicBool>,
+) {
+    let upd_status = svc.update_get_status();
+    let offered = upd_status
+        .version
+        .as_deref()
+        .filter(|_| matches!(upd_status.state, UpdatePhase::Ready | UpdatePhase::Available));
+
+    let Ok(menu) = build_tray_menu(app, svc, offered) else {
         return;
     };
 
@@ -353,6 +429,9 @@ fn setup_system_tray(
             let id = event.id().as_ref();
             if id == "tray_show" {
                 show_and_focus_main(app_handle, &svc_menu);
+            } else if id == "tray_update" {
+                show_and_focus_main(app_handle, &svc_menu);
+                let _ = app_handle.emit("ap://open-update-dialog", true);
             } else if id == "tray_quit" {
                 fq_menu.store(true, Ordering::SeqCst);
                 if let Some(win) = app_handle.get_webview_window("main") {

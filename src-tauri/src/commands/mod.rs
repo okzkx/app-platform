@@ -13,9 +13,10 @@ use app_platform::model::{
 use app_platform::service::{
     AddAppResult, BatchAddResult, BootstrapPayload, BuildRefreshResult, WorkSetLaunchResult,
 };
-use tauri::State;
+use app_platform::updater::{ReleaseEntry, UpdateAuthStatus, UpdateInstallResult, UpdateStatus};
+use tauri::{AppHandle, Manager, State};
 
-use crate::AppState;
+use crate::{AppState, persist_window_bounds};
 
 #[tauri::command]
 pub async fn app_bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
@@ -537,4 +538,126 @@ pub async fn workset_graceful_close(
         .await
         .map_err(|e| format!("工作集批量温和关闭任务异常：{e}"))?
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_get_status(state: State<'_, AppState>) -> UpdateStatus {
+    state.service.update_get_status()
+}
+
+#[tauri::command]
+pub async fn update_check_now(
+    state: State<'_, AppState>,
+    auto_download: Option<bool>,
+) -> Result<UpdateStatus, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_check_now(auto_download))
+        .await
+        .map_err(|e| format!("检查更新任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_download_now(state: State<'_, AppState>) -> Result<UpdateStatus, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_download_now())
+        .await
+        .map_err(|e| format!("下载更新任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_cancel_download(state: State<'_, AppState>) -> UpdateStatus {
+    state.service.update_cancel_download()
+}
+
+#[tauri::command]
+pub async fn update_install_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<UpdateInstallResult, String> {
+    let svc = state.service.clone();
+    let force_quit = std::sync::Arc::clone(&state.force_quit);
+    let res = tauri::async_runtime::spawn_blocking(move || svc.update_install_now())
+        .await
+        .map_err(|e| format!("启动安装程序任务异常：{e}"))?;
+
+    if res.started && res.should_exit {
+        force_quit.store(true, std::sync::atomic::Ordering::SeqCst);
+        let svc_exit = state.service.clone();
+        let app_exit = app.clone();
+        std::thread::spawn(move || {
+            // 留出极短窗口让 IPC 响应返回前端，再干净回收并退出供 NSIS 原地覆盖
+            std::thread::sleep(std::time::Duration::from_millis(140));
+            if let Some(win) = app_exit.get_webview_window("main") {
+                persist_window_bounds(&win, &svc_exit);
+            }
+            svc_exit.cleanup_on_platform_exit();
+            app_exit.exit(0);
+        });
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn update_open_release_page(state: State<'_, AppState>) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_open_release_page())
+        .await
+        .map_err(|e| format!("打开 GitHub Release 页面异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_reveal_installer(state: State<'_, AppState>) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_reveal_installer())
+        .await
+        .map_err(|e| format!("定位安装包缓存异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_dismiss_version(
+    state: State<'_, AppState>,
+    version: Option<String>,
+) -> Result<AppPreferences, String> {
+    state
+        .service
+        .update_dismiss_version(version)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_get_auth_status(state: State<'_, AppState>) -> Result<UpdateAuthStatus, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_get_auth_status())
+        .await
+        .map_err(|e| format!("查询更新鉴权状态异常：{e}"))
+}
+
+#[tauri::command]
+pub async fn update_save_token(
+    state: State<'_, AppState>,
+    token: String,
+) -> Result<UpdateAuthStatus, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_save_token(&token))
+        .await
+        .map_err(|e| format!("保存更新令牌异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_clear_token(state: State<'_, AppState>) -> Result<UpdateAuthStatus, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_clear_token())
+        .await
+        .map_err(|e| format!("清除更新令牌异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_get_changelog(state: State<'_, AppState>) -> Vec<ReleaseEntry> {
+    state.service.update_get_changelog()
 }

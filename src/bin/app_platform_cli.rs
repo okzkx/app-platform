@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use app_platform::cli::{CliOptions, format_self_check_report, resolve_data_dir};
 use app_platform::service::AppPlatformService;
+use app_platform::updater::{UpdateManager, UpdatePhase};
 use serde_json::json;
 
 fn print_help() {
@@ -15,15 +16,20 @@ fn print_help() {
   app-platform-cli [全局选项] <子命令>\n\
 \n\
 全局选项:\n\
-  --state-dir <路径>    指定隔离私有状态目录（默认 %LOCALAPPDATA%\\app-platform）\n\
-  --json                以机器可读 JSON 格式输出结果\n\
-  --self-check          检查运行环境与私有状态目录可用性\n\
-  -V, --version         输出当前版本号\n\
-  -h, --help            显示本帮助信息\n\
+  --state-dir <路径>            指定隔离私有状态目录（默认 %LOCALAPPDATA%\\app-platform）\n\
+  --json                        以机器可读 JSON 格式输出结果\n\
+  --self-check                  检查运行环境与私有状态目录可用性\n\
+  -V, --version                 输出当前版本号\n\
+  -h, --help                    显示本帮助信息\n\
 \n\
 子命令:\n\
-  list                  列出应用清册中的所有聚合应用\n\
-  prefs                 查看当前平台偏好配置摘要",
+  list                          列出应用清册中的所有聚合应用\n\
+  prefs                         查看当前平台偏好配置摘要\n\
+  update status                 查看当前更新缓存状态\n\
+  update auth                   查看 GitHub Release 鉴权来源摘要（不输出明文凭据）\n\
+  update check [选项]           检查 GitHub Release 新版本\n\
+    --download                  发现新版本时同步下载并校验 SHA-256\n\
+    --simulate-version <版本>   以指定模拟当前版本验证远端发现/下载链路",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -45,6 +51,8 @@ fn run() -> anyhow::Result<ExitCode> {
     let mut self_check = false;
     let mut show_version = false;
     let mut show_help = false;
+    let mut download_flag = false;
+    let mut simulate_version: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -58,6 +66,19 @@ fn run() -> anyhow::Result<ExitCode> {
             self_check = true;
         } else if arg == "--json" {
             json_output = true;
+        } else if arg == "--download" {
+            download_flag = true;
+        } else if let Some(val) = arg.strip_prefix("--simulate-version=") {
+            if !val.trim().is_empty() {
+                simulate_version = Some(val.trim().to_string());
+            }
+        } else if arg == "--simulate-version" {
+            i += 1;
+            if let Some(next) = raw_args.get(i)
+                && !next.trim().is_empty()
+            {
+                simulate_version = Some(next.trim().to_string());
+            }
         } else if let Some(val) = arg.strip_prefix("--state-dir=") {
             if !val.trim().is_empty() {
                 state_dir = Some(PathBuf::from(val.trim()));
@@ -142,12 +163,75 @@ fn run() -> anyhow::Result<ExitCode> {
                 println!("{}", serde_json::to_string_pretty(&prefs)?);
             } else {
                 println!(
-                    "主题: {:?} | 缩放: {}% | 轮询: {} ms | 托盘常驻: {}",
+                    "主题: {:?} | 缩放: {}% | 轮询: {} ms | 自动更新: {} | 通道: {:?} | 线路: {:?}",
                     prefs.theme,
                     (prefs.ui_zoom * 100.0).round() as i32,
                     prefs.poll_interval_ms,
-                    prefs.minimize_to_tray
+                    prefs.auto_check_updates,
+                    prefs.update_channel,
+                    prefs.update_route
                 );
+            }
+        }
+        Some("update") => {
+            let action = positional.get(1).map(String::as_str).unwrap_or("status");
+            let prefs = service.get_preferences()?;
+            match action {
+                "status" => {
+                    let st = service.updater().restore_pending(prefs.update_channel);
+                    if json_output {
+                        println!("{}", serde_json::to_string_pretty(&st)?);
+                    } else {
+                        println!(
+                            "当前版本: v{} | 状态: {} | 目标版本: {} | 已校验: {}",
+                            st.current_version,
+                            st.state.as_str(),
+                            st.version.as_deref().unwrap_or("-"),
+                            st.verified
+                        );
+                    }
+                }
+                "auth" => {
+                    let auth = service.update_get_auth_status();
+                    if json_output {
+                        println!("{}", serde_json::to_string_pretty(&auth)?);
+                    } else {
+                        println!("鉴权来源: {:?} | 可用: {} | {}", auth.source, auth.has_token, auth.hint);
+                    }
+                }
+                "check" => {
+                    let st = if let Some(sim_ver) = simulate_version {
+                        let mgr = UpdateManager::with_version(
+                            service.store().data_dir().to_path_buf(),
+                            sim_ver,
+                            true,
+                        );
+                        mgr.check_now(&prefs, Some(download_flag))
+                    } else {
+                        service.update_check_now(Some(download_flag))?
+                    };
+                    if json_output {
+                        println!("{}", serde_json::to_string_pretty(&st)?);
+                    } else {
+                        println!(
+                            "检查结果: {} | 当前 v{} | 远端 {} | 来源 {} | 校验 {}",
+                            st.state.as_str(),
+                            st.current_version,
+                            st.version.as_deref().unwrap_or("无更新"),
+                            st.source.as_deref().unwrap_or("-"),
+                            st.verified
+                        );
+                        if let Some(err) = st.error.as_deref() {
+                            println!("说明: {err}");
+                        }
+                    }
+                    if st.state == UpdatePhase::Error {
+                        return Ok(ExitCode::from(2));
+                    }
+                }
+                other => {
+                    anyhow::bail!("未知 update 子命令：{other}（支持 status / auth / check）");
+                }
             }
         }
         Some(other) => {
