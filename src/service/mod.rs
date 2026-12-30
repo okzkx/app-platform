@@ -35,6 +35,10 @@ use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
     path_compare_key, read_app_readme, read_app_readme_asset, resolve_readme_or_exe_name,
 };
+use crate::updater::{
+    ReleaseEntry, UpdateAuthStatus, UpdateEventCallback, UpdateInstallResult, UpdateManager,
+    UpdateStatus, default_current_release_notes, normalize_proxy,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +61,15 @@ pub struct BootstrapPayload {
     pub version: String,
     #[serde(default)]
     pub open_settings: bool,
+    #[serde(default)]
+    pub open_settings_section: Option<String>,
+    #[serde(default)]
+    pub launched_after_update: bool,
+    #[serde(default)]
+    pub update_status: UpdateStatus,
+    pub update_auth: UpdateAuthStatus,
+    #[serde(default)]
+    pub current_changelog: Vec<ReleaseEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,25 +105,45 @@ pub struct AppPlatformService {
     builder: BuildRunner,
     monitor: ProcessMonitor,
     mcp_host: McpHostManager,
+    updater: UpdateManager,
     open_settings: bool,
+    open_settings_section: Option<String>,
+    launched_after_update: bool,
 }
 
 impl AppPlatformService {
     pub fn new(opts: &CliOptions) -> Result<Self> {
         let store = RegistryStore::open(opts.state_dir.as_deref())?;
+        let data_dir = store.data_dir().to_path_buf();
         let monitor = ProcessMonitor::new();
         if let Ok(prefs) = store.load_preferences() {
             monitor.set_poll_interval_ms(prefs.poll_interval_ms);
         }
         monitor.set_window_title_provider(Arc::new(crate::process::collect_window_titles_for_pids));
+        let updater = UpdateManager::new(data_dir);
         Ok(Self {
             store: Arc::new(store),
             launcher: AppLauncher::new(),
             builder: BuildRunner::new(),
             monitor,
             mcp_host: McpHostManager::new(),
+            updater,
             open_settings: opts.open_settings,
+            open_settings_section: opts.open_settings_section.clone(),
+            launched_after_update: opts.updated,
         })
+    }
+
+    pub fn updater(&self) -> &UpdateManager {
+        &self.updater
+    }
+
+    pub fn set_update_event_callback(&self, cb: UpdateEventCallback) {
+        self.updater.set_event_callback(cb);
+    }
+
+    pub fn start_update_checker(&self) {
+        self.updater.start_background_loop(Arc::clone(&self.store));
     }
 
     pub fn store(&self) -> &RegistryStore {
@@ -445,6 +478,7 @@ impl AppPlatformService {
             }
         }
 
+        self.updater.stop();
         self.stop_process_monitor();
     }
 
@@ -563,6 +597,11 @@ impl AppPlatformService {
                     }
                 }
 
+                // 实时同步磁盘 mcp_config.json 的命令与参数变更，避免仓内配置更新后清册仍保留陈旧元数据
+                if sync_mcp_meta_from_disk(app, root_path) {
+                    dirty = true;
+                }
+
                 let need_infer = match app.build_config.as_ref() {
                     None => true,
                     Some(cfg) => should_upgrade_legacy_build_config(root_path, app.kind, cfg),
@@ -587,12 +626,18 @@ impl AppPlatformService {
             let _ = self.store.save_registry(&registry);
         }
 
+        let version = env!("CARGO_PKG_VERSION").to_string();
         Ok(BootstrapPayload {
             registry,
             preferences,
             data_dir: normalize_path_str(self.store.data_dir()),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: version.clone(),
             open_settings: self.open_settings,
+            open_settings_section: self.open_settings_section.clone(),
+            launched_after_update: self.launched_after_update,
+            update_status: self.updater.status(),
+            update_auth: self.updater.auth_status(),
+            current_changelog: default_current_release_notes(&version),
         })
     }
 
@@ -604,10 +649,76 @@ impl AppPlatformService {
         self.store.load_preferences()
     }
 
-    pub fn save_preferences(&self, prefs: AppPreferences) -> Result<AppPreferences> {
+    pub fn save_preferences(&self, mut prefs: AppPreferences) -> Result<AppPreferences> {
+        let old = self.store.load_preferences().unwrap_or_default();
+        if !prefs.update_proxy.trim().is_empty() {
+            prefs.update_proxy = normalize_proxy(&prefs.update_proxy)?;
+        }
         let saved = self.store.save_preferences(&prefs)?;
         self.monitor.set_poll_interval_ms(saved.poll_interval_ms);
+        self.updater.on_preferences_changed(&old, &saved);
         Ok(saved)
+    }
+
+    // ===== 自动更新与发布校验接口 =====
+
+    pub fn update_get_status(&self) -> UpdateStatus {
+        self.updater.status()
+    }
+
+    pub fn update_check_now(&self, auto_download: Option<bool>) -> Result<UpdateStatus> {
+        let prefs = self.store.load_preferences().unwrap_or_default();
+        Ok(self.updater.check_now(&prefs, auto_download))
+    }
+
+    pub fn update_download_now(&self) -> Result<UpdateStatus> {
+        let prefs = self.store.load_preferences().unwrap_or_default();
+        self.updater.download_now(&prefs)
+    }
+
+    pub fn update_cancel_download(&self) -> UpdateStatus {
+        self.updater.cancel_download()
+    }
+
+    pub fn update_install_now(&self) -> UpdateInstallResult {
+        self.updater.install_now()
+    }
+
+    pub fn update_open_release_page(&self) -> Result<()> {
+        self.updater.open_release_page()
+    }
+
+    pub fn update_reveal_installer(&self) -> Result<()> {
+        let path = self
+            .updater
+            .installer_cache_path()
+            .context("当前没有已下载的本地安装包")?;
+        self.reveal_in_explorer(&path.to_string_lossy())
+    }
+
+    pub fn update_dismiss_version(&self, version: Option<String>) -> Result<AppPreferences> {
+        let mut prefs = self.store.load_preferences().unwrap_or_default();
+        prefs.dismissed_update_version = version.and_then(|v| {
+            let trimmed = v.trim().to_string();
+            if trimmed.is_empty() { None } else { Some(trimmed) }
+        });
+        self.store.save_preferences(&prefs)
+    }
+
+    pub fn update_get_auth_status(&self) -> UpdateAuthStatus {
+        self.updater.auth_status()
+    }
+
+    pub fn update_save_token(&self, token: &str) -> Result<UpdateAuthStatus> {
+        self.updater.save_token(token)
+    }
+
+    pub fn update_clear_token(&self) -> Result<UpdateAuthStatus> {
+        self.updater.clear_token()
+    }
+
+    pub fn update_get_changelog(&self) -> Vec<ReleaseEntry> {
+        default_current_release_notes(env!("CARGO_PKG_VERSION"))
     }
 
     pub fn detect_single_path(&self, raw_path: &str) -> Result<DetectedAppCandidate> {
@@ -1170,6 +1281,17 @@ impl AppPlatformService {
                 updated.original_name = preferred_name;
             }
 
+            // 若 mcp_config.json 或构建方案在构建/更新过程中已演进，顺带同步至清册
+            let _ = sync_mcp_meta_from_disk(&mut updated, root_dir);
+            if updated
+                .build_config
+                .as_ref()
+                .is_some_and(|cfg| should_upgrade_legacy_build_config(root_dir, updated.kind, cfg))
+                && let Some(rec) = infer_recommended_build_config(root_dir, updated.kind, None)
+            {
+                updated.build_config = Some(rec);
+            }
+
             // 若本次构建以退出码 0 成功完成，按本次执行命令涵盖的产物范围记录已验证源码状态签名，
             // 避免增量构建脚本命中 SHA-256 跳过重写文件后仍因文件 mtime 晚于旧产物而死循环报「待更新」
             let build_snap = self.builder.get_status(app_id);
@@ -1462,8 +1584,12 @@ mod tests {
         })
         .unwrap();
 
-        let cmd_exe = std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
-        let added = svc.add_app_from_path(&cmd_exe, Some("CmdTest".to_string()), None).unwrap();
+        let sys_cmd = std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
+        let isolated_cmd = state_tmp.path().join("ap_ws_cmd_probe.exe");
+        std::fs::copy(&sys_cmd, &isolated_cmd).unwrap();
+        let added = svc
+            .add_app_from_path(&isolated_cmd.to_string_lossy(), Some("CmdTest".to_string()), None)
+            .unwrap();
         let app_id = added.app.id;
 
         let reg = svc

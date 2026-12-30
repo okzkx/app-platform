@@ -3,7 +3,7 @@
  * 架构边界自动化守护脚本：
  * 1. 纯 Rust 核心库（根 Cargo.toml 与 src/**）严禁引入任何 `tauri` 依赖或 `tauri::` 引用；
  * 2. 前端 `ui/src/**` 仅允许 `transport.ts` 与 `host/tauriHostBridge.ts` 导入 `@tauri-apps/*`；
- * 3. `tauri.conf.json` 必须配置 `decorations: false`、`shadow: true` 与 `font-src 'self' data:`；
+ * 3. `tauri.conf.json` 必须配置 `decorations: false`、`shadow: true`、`font-src 'self' data:` 与 NSIS 简体中文 `both` 安装模式；
  * 4. `capabilities/default.json` 必须显式包含窗口控制与缩放必配权限。
  */
 import fs from 'node:fs';
@@ -71,6 +71,15 @@ if (!mainWin || mainWin.decorations !== false || mainWin.shadow !== true) {
 const csp = String(tauriConf?.app?.security?.csp ?? '');
 if (!csp.includes("font-src 'self' data:")) {
   errors.push("src-tauri/tauri.conf.json CSP 必须显式放行 font-src 'self' data:");
+}
+
+const nsis = tauriConf?.bundle?.windows?.nsis;
+if (!nsis || nsis.installMode !== 'both') {
+  errors.push('src-tauri/tauri.conf.json bundle.windows.nsis.installMode 必须配置为 "both"');
+}
+const nsisLangs = Array.isArray(nsis?.languages) ? nsis.languages : [];
+if (!nsisLangs.includes('SimpChinese')) {
+  errors.push('src-tauri/tauri.conf.json bundle.windows.nsis.languages 必须包含 "SimpChinese"');
 }
 
 const caps = JSON.parse(
