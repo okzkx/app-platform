@@ -4,8 +4,8 @@ kind: step
 id: 6
 title: NSIS安装包与GitHub自动更新发布体系
 milestone: M6
-status: in_progress
-status_label: 施工中
+status: completed
+status_label: 全段收官
 summary: 按照 Tauri 桌面规范落地简体中文与双模式 NSIS 安装包、配套纯 Rust 无头 CLI、参考 Argus 的多线路断点续传与 SHA-256 校验自动更新引擎、状态栏/设置中心/更新详情对话框/右下角提示与托盘联动界面，以及自动化发版流水线并完成首个 GitHub Release 发布与真机闭环验收
 updated_at: "2026-12-30"
 docs:
@@ -16,7 +16,7 @@ docs:
 
 # 步骤 6：NSIS 安装包与 GitHub 自动更新发布体系
 
-> 状态：**🚧 施工中**（2026-12-30 已立案）｜ 对应[执行路线图](../学习目标实现步骤.md)
+> 状态：**✅ 全段收官**（2026-12-30 全段收官）｜ 对应[执行路线图](../学习目标实现步骤.md)
 
 完成步骤 1～5 后，`app-platform` 已经具备稳定的本地应用聚合、进程管控、MCP 右侧内嵌与三主题暖纸桌面体验。本步骤聚焦**正式分发与持续更新闭环**：按个人 Tauri 桌面规范打磨 Windows NSIS 中文双模式安装包与配套无头 CLI，参考 `Ray-lea/Argus` 的成熟更新架构落地应用内自动发现、后台断点续传下载、SHA-256 校验与一键安全升级体验，并打通 GitHub Release 自动化流水线与首个正式版本（`v0.2.0`）发布。
 
@@ -43,7 +43,11 @@ docs:
 
 ## 结果
 
-尚未开工（2026-12-30 已立案）。
+步骤 6 三个分段（`6.1`、`6.2`、`6.3`）全部收官并通过全仓质量门禁与多视角真机实测，正式打通了「`/tauri` 规范简体中文双模式 NSIS 安装包 → 应用内 Argus 风格自动更新与断点续传下载 → 项目级 `/release` Skill 一键打包与项目令牌发布 GitHub Release」完整闭环：
+
+1. **NSIS 简体中文双模式安装包与纯 Rust 无头 CLI（`6.1` / `cb70d48`）**：在 `src-tauri/tauri.conf.json` 落地 `installMode: "both"`（支持安装时选择当前用户或所有用户系统目录）与 `languages: ["SimpChinese", "English"]`，接入 `scripts/check-arch.mjs` 架构守护；新增纯 Rust 零 `tauri::*` 耦合无头工具 `app-platform-cli.exe` 与 `src/updater/` 自动更新引擎（稳定/测试双通道、GitHub 直连与加速代理多线路、私有仓库安全鉴权、HTTP `Range`/`If-Range` 断点续传、SHA-256 校验、跨重启缓存、安装/便携识别及 UAC 取消零重复弹窗的 `ShellExecuteExW` 拉起），完成 12 项薄命令转发、实时事件与托盘更新入口。
+2. **Argus 风格自动更新界面与双态微动效（`6.2` / `119b90f`）**：落地 `usePresence` / `useRetainedValue` 双态进出场过渡与 `prefers-reduced-motion` 降级；在设置面板新增「应用更新」分组（保持无边框顶栏清爽），底部状态栏集成版本号/下载进度/安装强调徽章与自定义右键「此版本不再提醒」，新增 Argus 风格多版本折叠 Markdown 更新详情对话框、右下角轻量提示卡与 `Ctrl+K` 快捷命令，完成内置浏览器暖纸/深色/浅白三主题验修。
+3. **项目级发版 Skill、自动化打包流水线与 `v0.2.0` 终验（`6.3` / `1572528`）**：新增项目级 `/release` 发版 Skill（`.agents/skills/release/SKILL.md`）、项目令牌模板（`.env.release.example`）、`CHANGELOG.md`、`scripts/release.mjs`、`scripts/build-installer.ps1`、`scripts/publish-release.ps1` 与 `.github/workflows/release.yml`；升级至 `0.2.0` 并构建验证 `app-platform_0.2.0_x64-setup.exe`（`3.71 MiB`）、便携版（`14.47 MiB`）、无头 CLI（`3.17 MiB`）、`latest.json` 与 `SHA256SUMS.txt`；完成隔离目录静默安装/版本自检/卸载注册表与干净卸载冒烟、全仓 39 项前端单测 + 84 项 Rust 测试 + `clippy` 零警告，以及 8 视角真机高 DPI 审图与 `WM_CLOSE` 零残留终验。
 
 ## 施工顺序
 
