@@ -19,3 +19,9 @@ Thumbs.db
 # Verification artifacts & local state
 /.verify-tmp
 /verify-*.png
+
+# Local release tokens & secrets (never commit)
+/.env.release
+/.env.release.local
+/.secrets/
+*.token

@@ -25,7 +25,7 @@ summary: 补齐版本核验、更新清单与校验和生成脚本、NSIS 安装
 
 | 编号 | 打算做什么 | 结果 |
 |---|---|---|
-| 6.3.1 | 编写 `CHANGELOG.md`、`scripts/release.mjs`、`scripts/build-installer.ps1` 与 `.github/workflows/release.yml` 并更新 `README.md` | 尚未开工 |
+| 6.3.1 | 编写项目级 `/release` 发版 Skill（支持用户指定版本号与项目令牌发布）、`.env.release.example`、`CHANGELOG.md`、`scripts/release.mjs`、`scripts/build-installer.ps1`、`scripts/publish-release.ps1` 与 `.github/workflows/release.yml` 并更新 `README.md` | 尚未开工 |
 | 6.3.2 | 升级版本至 `0.2.0`，构建正式 NSIS 安装包与便携版，完成静默安装/卸载冒烟测试与多视角真机审图及 `WM_CLOSE` 终验 | 尚未开工 |
 | 6.3.3 | 收官合入主干并推送，打标 `v0.2.0` 发布首个 GitHub Release 到 `okzkx/app-platform`，实测远端更新发现与下载校验闭环 | 尚未开工 |
 

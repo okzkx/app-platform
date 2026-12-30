@@ -9,6 +9,7 @@ param(
   [double]$Zoom = 1.0,
   [string]$SidebarSort = 'recent',
   [switch]$OpenSettings,
+  [string]$SettingsSection = '',
   [int]$WaitSeconds = 5
 )
 
@@ -82,7 +83,8 @@ function Invoke-SinglePerspective(
   [double]$Zoom,
   [bool]$Maximized,
   [string]$ActiveView,
-  [bool]$WithSettings = $false
+  [bool]$WithSettings = $false,
+  [string]$Section = ''
 ) {
   $stateDir = Join-Path $env:TEMP "$OutPrefix-state-$Tag-$(Get-Random)"
   New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
@@ -447,7 +449,11 @@ function Invoke-SinglePerspective(
 
   $launchArgs = @('--state-dir', $stateDir)
   if ($WithSettings) {
-    $launchArgs += '--open-settings'
+    if (-not [string]::IsNullOrWhiteSpace($Section)) {
+      $launchArgs += "--open-settings=$Section"
+    } else {
+      $launchArgs += '--open-settings'
+    }
   }
   $proc = Start-Process -FilePath $ExePath -ArgumentList $launchArgs -PassThru
   try {
@@ -517,18 +523,22 @@ function Invoke-SinglePerspective(
 }
 
 if (-not [string]::IsNullOrWhiteSpace($SingleView)) {
-  $suffix = if ($OpenSettings) { "-settings" } else { "" }
+  $suffix = if ($OpenSettings) {
+    if (-not [string]::IsNullOrWhiteSpace($SettingsSection)) { "-settings-$SettingsSection" } else { '-settings' }
+  } else { '' }
   $zoomTag = if ([math]::Abs($Zoom - 1.0) -gt 0.01) { "-" + [int][math]::Round($Zoom * 100) } else { "" }
-  Invoke-SinglePerspective -Tag "$SingleView-$Theme$zoomTag$suffix" -Theme $Theme -Zoom $Zoom -Maximized $false -ActiveView $SingleView -WithSettings ([bool]$OpenSettings)
+  Invoke-SinglePerspective -Tag "$SingleView-$Theme$zoomTag$suffix" -Theme $Theme -Zoom $Zoom -Maximized $false -ActiveView $SingleView -WithSettings ([bool]$OpenSettings) -Section $SettingsSection
 } else {
   Invoke-SinglePerspective -Tag 'warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
   Invoke-SinglePerspective -Tag 'warm-130-max' -Theme 'light' -Zoom 1.3 -Maximized $true -ActiveView 'workbench' -WithSettings $false
   Invoke-SinglePerspective -Tag 'dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
   Invoke-SinglePerspective -Tag 'clean-white-100' -Theme 'clean_white' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $false
   if ($OpenSettings) {
-    Invoke-SinglePerspective -Tag 'settings-warm-100' -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
-    Invoke-SinglePerspective -Tag 'settings-dark-100' -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
-    Invoke-SinglePerspective -Tag 'settings-clean-white-100' -Theme 'clean_white' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true
-    Invoke-SinglePerspective -Tag 'settings-warm-130' -Theme 'light' -Zoom 1.3 -Maximized $false -ActiveView 'workbench' -WithSettings $true
+    $sec = if (-not [string]::IsNullOrWhiteSpace($SettingsSection)) { $SettingsSection } else { '' }
+    $secTag = if (-not [string]::IsNullOrWhiteSpace($sec)) { "-$sec" } else { '' }
+    Invoke-SinglePerspective -Tag "settings$secTag-warm-100" -Theme 'light' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true -Section $sec
+    Invoke-SinglePerspective -Tag "settings$secTag-dark-100" -Theme 'dark' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true -Section $sec
+    Invoke-SinglePerspective -Tag "settings$secTag-clean-white-100" -Theme 'clean_white' -Zoom 1.0 -Maximized $false -ActiveView 'workbench' -WithSettings $true -Section $sec
+    Invoke-SinglePerspective -Tag "settings$secTag-warm-130" -Theme 'light' -Zoom 1.3 -Maximized $false -ActiveView 'workbench' -WithSettings $true -Section $sec
   }
 }

@@ -1,0 +1,8 @@
+interface:
+  display_name: "app-platform 发版"
+  short_description: "按指定版本号打包 NSIS 并用项目令牌发布 GitHub Release"
+  brand_color: "#1B568E"
+  default_prompt: "使用 $release 按我指定的版本号编译 x64 简体中文双模式 NSIS 安装包，并用项目令牌发布到 GitHub Release。"
+
+policy:
+  allow_implicit_invocation: false
