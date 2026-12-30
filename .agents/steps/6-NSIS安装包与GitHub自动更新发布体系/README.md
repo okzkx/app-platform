@@ -4,8 +4,8 @@ kind: step
 id: 6
 title: NSIS安装包与GitHub自动更新发布体系
 milestone: M6
-status: planned
-status_label: 已立案待开工
+status: in_progress
+status_label: 施工中
 summary: 按照 Tauri 桌面规范落地简体中文与双模式 NSIS 安装包、配套纯 Rust 无头 CLI、参考 Argus 的多线路断点续传与 SHA-256 校验自动更新引擎、状态栏/设置中心/更新详情对话框/右下角提示与托盘联动界面，以及自动化发版流水线并完成首个 GitHub Release 发布与真机闭环验收
 updated_at: "2026-12-30"
 docs:
@@ -16,7 +16,7 @@ docs:
 
 # 步骤 6：NSIS 安装包与 GitHub 自动更新发布体系
 
-> 状态：**⬜ 已立案待开工**（2026-12-30 已立案）｜ 对应[执行路线图](../学习目标实现步骤.md)
+> 状态：**🚧 施工中**（2026-12-30 已立案）｜ 对应[执行路线图](../学习目标实现步骤.md)
 
 完成步骤 1～5 后，`app-platform` 已经具备稳定的本地应用聚合、进程管控、MCP 右侧内嵌与三主题暖纸桌面体验。本步骤聚焦**正式分发与持续更新闭环**：按个人 Tauri 桌面规范打磨 Windows NSIS 中文双模式安装包与配套无头 CLI，参考 `Ray-lea/Argus` 的成熟更新架构落地应用内自动发现、后台断点续传下载、SHA-256 校验与一键安全升级体验，并打通 GitHub Release 自动化流水线与首个正式版本（`v0.2.0`）发布。
 
