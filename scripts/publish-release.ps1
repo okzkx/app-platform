@@ -189,10 +189,10 @@ Push-Location $repoRoot
 try {
   # 1. 创建并推送附注标签（严禁无感篡改指向旧提交的既有标签）
   if (-not $SkipTagPush) {
-    $headSha = (& git rev-parse HEAD).Trim()
-    $hasLocalTag = (& git tag -l $tag).Trim()
+    $headSha = ((& git rev-parse HEAD) -join '').Trim()
+    $hasLocalTag = ((& git tag -l $tag) -join '').Trim()
     if (-not [string]::IsNullOrWhiteSpace($hasLocalTag)) {
-      $existingTagSha = (& git rev-list -n 1 $tag).Trim()
+      $existingTagSha = ((& git rev-list -n 1 $tag) -join '').Trim()
       if ($existingTagSha -ne $headSha) {
         throw "本地标签 $tag 已存在且指向提交 $existingTagSha（与当前 HEAD $headSha 不一致），为防止误覆盖已中止。"
       }
