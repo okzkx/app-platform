@@ -438,7 +438,7 @@ pub async fn mcp_ensure_started(
     tauri::async_runtime::spawn_blocking(move || svc.mcp_ensure_started(&app_id))
         .await
         .map_err(|e| format!("启动 MCP 服务任务异常：{e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -450,7 +450,7 @@ pub async fn mcp_restart(
     tauri::async_runtime::spawn_blocking(move || svc.mcp_restart(&app_id))
         .await
         .map_err(|e| format!("重启 MCP 服务任务异常：{e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -473,7 +473,7 @@ pub async fn mcp_call_tool(
     tauri::async_runtime::spawn_blocking(move || svc.mcp_call_tool(&app_id, &tool_name, arguments))
         .await
         .map_err(|e| format!("MCP 工具调用任务异常：{e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -486,7 +486,7 @@ pub async fn mcp_read_resource(
     tauri::async_runtime::spawn_blocking(move || svc.mcp_read_resource(&app_id, &uri))
         .await
         .map_err(|e| format!("MCP 资源读取任务异常：{e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]

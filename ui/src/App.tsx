@@ -1392,6 +1392,7 @@ export const App: React.FC<AppProps> = ({
               onEmbeddedStopped={handleEmbeddedStopped}
               onRefreshRuntime={refreshRuntimeSafe}
               onBackToIntro={handleBackToIntro}
+              onStartBuild={handleStartBuildFromMenu}
             />
 
             {(prefs.activeView === 'manage' ||

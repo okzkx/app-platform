@@ -45,6 +45,16 @@ impl McpSession {
         launcher: &AppLauncher,
         handshake_timeout: Duration,
     ) -> Result<Arc<Self>> {
+        // 启动前预检：针对缺失的本地可执行文件或 Node/Python 启动脚本立即返回清晰可操作的诊断，避免裸报错「MCP initialize 握手失败」
+        if let Err(err) = validate_mcp_launch_target(spec) {
+            launcher.push_log(
+                &spec.app_id,
+                LogStream::Stderr,
+                format!("[MCP 预检失败] {err}"),
+            );
+            return Err(err);
+        }
+
         let mut cmd = build_mcp_command(&spec.command, &spec.args);
         cmd.current_dir(&spec.plugin_root)
             .stdin(Stdio::piped())
@@ -164,13 +174,24 @@ impl McpSession {
             });
         }
 
-        // 后台 stderr 汇入统一环形日志
+        // 后台 stderr 汇入统一环形日志，同时缓存最近几行用于握手失败时直接向用户呈现真实原因
+        let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         if let Some(stderr_pipe) = stderr {
             let launcher_e = launcher.clone();
             let app_id_e = spec.app_id.clone();
+            let stderr_tail_e = Arc::clone(&stderr_tail);
             thread::spawn(move || {
                 let reader = BufReader::new(stderr_pipe);
                 for line in reader.lines().map_while(Result::ok) {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty()
+                        && let Ok(mut buf) = stderr_tail_e.lock()
+                    {
+                        if buf.len() >= 8 {
+                            buf.remove(0);
+                        }
+                        buf.push(trimmed.to_string());
+                    }
                     launcher_e.push_log(&app_id_e, LogStream::Stderr, format!("[MCP] {line}"));
                 }
             });
@@ -192,8 +213,32 @@ impl McpSession {
 
         // 1. initialize 握手
         if let Err(err) = session.perform_handshake(handshake_timeout) {
+            // 若子进程刚退出，短等片刻让 stderr 泵线程捞完最后报错输出（如缺模块 / 缺 dist-mcp/app.html）
+            for _ in 0..6 {
+                let has_stderr = stderr_tail.lock().ok().is_some_and(|v| !v.is_empty());
+                if has_stderr {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            let detail = format!("{err:#}");
+            let stderr_excerpt = stderr_tail
+                .lock()
+                .ok()
+                .map(|lines| lines.join("\n"))
+                .unwrap_or_default();
+            let full_msg = if stderr_excerpt.is_empty() {
+                detail
+            } else {
+                format!("{detail}\n服务输出：\n{stderr_excerpt}")
+            };
+            launcher.push_log(
+                &spec.app_id,
+                LogStream::Stderr,
+                format!("[MCP 握手失败] {full_msg}"),
+            );
             session.shutdown();
-            return Err(err);
+            return Err(anyhow::anyhow!(full_msg));
         }
 
         Ok(Arc::new(session))
@@ -488,6 +533,48 @@ fn read_next_jsonrpc_message<R: BufRead>(reader: &mut R) -> Result<Option<Value>
     }
 }
 
+fn validate_mcp_launch_target(spec: &ResolvedMcpServerSpec) -> Result<()> {
+    let cmd = spec.command.trim();
+    if (cmd.contains('/') || cmd.contains('\\')) && !std::path::Path::new(cmd).is_file() {
+        bail!(
+            "未找到 MCP 服务可执行文件：{cmd}\n该产物可能尚未构建或路径已变更，请点击「一键构建」后重试，或检查 mcp_config.json。"
+        );
+    }
+
+    let cmd_stem = std::path::Path::new(cmd)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(cmd)
+        .to_ascii_lowercase();
+    if matches!(cmd_stem.as_str(), "node" | "python" | "python3")
+        && let Some(first_arg) = spec.args.first().map(|s| s.trim())
+        && !first_arg.is_empty()
+        && !first_arg.starts_with('-')
+    {
+        let low_arg = first_arg.to_ascii_lowercase();
+        let looks_like_script = low_arg.ends_with(".mjs")
+            || low_arg.ends_with(".js")
+            || low_arg.ends_with(".cjs")
+            || low_arg.ends_with(".ts")
+            || low_arg.ends_with(".py");
+        if looks_like_script {
+            let p = std::path::Path::new(first_arg);
+            let resolved = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                spec.plugin_root.join(p)
+            };
+            if !resolved.is_file() {
+                bail!(
+                    "未找到 MCP 启动脚本：{}\n请检查 mcp_config.json 配置（或改用直启编译后的纯 Rust MCP 二进制），确认仓库未遗漏提交启动脚本。",
+                    resolved.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn build_mcp_command(program: &str, args: &[String]) -> Command {
     #[cfg(target_os = "windows")]
     {
@@ -586,5 +673,79 @@ rl.on('line', (line) => {
 
         session.shutdown();
         assert!(!session.is_alive());
+    }
+
+    #[test]
+    fn reports_clear_diagnostics_for_missing_exe_missing_script_and_stderr_exit() {
+        let tmp = TempDir::new().unwrap();
+        let launcher = AppLauncher::new();
+
+        // 1. 缺失可执行文件：启动前预检直接给出具体路径与构建引导
+        let missing_exe = tmp.path().join("target/release/missing-mcp.exe");
+        let spec_exe = ResolvedMcpServerSpec {
+            app_id: "app_missing_exe".into(),
+            server_name: "missing".into(),
+            plugin_root: tmp.path().to_path_buf(),
+            plugin_data_dir: None,
+            command: missing_exe.to_string_lossy().to_string(),
+            args: vec![],
+            env: BTreeMap::new(),
+            display_name: None,
+            plugin_id: None,
+            used_debug_fallback: false,
+        };
+        let err_exe = McpSession::start(&spec_exe, &launcher, Duration::from_secs(5))
+            .err()
+            .expect("expected missing exe error")
+            .to_string();
+        assert!(err_exe.contains("未找到 MCP 服务可执行文件"), "err={err_exe}");
+        assert!(err_exe.contains("missing-mcp.exe"), "err={err_exe}");
+
+        // 2. 缺失 Node 启动脚本：启动前预检直接给出具体缺失脚本路径
+        let missing_script = tmp.path().join("bin/launch-mcp.mjs");
+        let spec_script = ResolvedMcpServerSpec {
+            app_id: "app_missing_script".into(),
+            server_name: "missing_script".into(),
+            plugin_root: tmp.path().to_path_buf(),
+            plugin_data_dir: None,
+            command: "node".into(),
+            args: vec![missing_script.to_string_lossy().to_string()],
+            env: BTreeMap::new(),
+            display_name: None,
+            plugin_id: None,
+            used_debug_fallback: false,
+        };
+        let err_script = McpSession::start(&spec_script, &launcher, Duration::from_secs(5))
+            .err()
+            .expect("expected missing script error")
+            .to_string();
+        assert!(err_script.contains("未找到 MCP 启动脚本"), "err={err_script}");
+        assert!(err_script.contains("launch-mcp.mjs"), "err={err_script}");
+
+        // 3. 子进程启动后打印 stderr 并崩溃退出：错误文案必须携带完整错误链与 stderr 内容
+        let crash_script = tmp.path().join("crash-mcp.mjs");
+        std::fs::write(
+            &crash_script,
+            "process.stderr.write('MOCK_BOOT_CRASH_DETAIL: missing dist-mcp/app.html\\n'); process.exit(1);\n",
+        )
+        .unwrap();
+        let spec_crash = ResolvedMcpServerSpec {
+            app_id: "app_crash".into(),
+            server_name: "crash".into(),
+            plugin_root: tmp.path().to_path_buf(),
+            plugin_data_dir: None,
+            command: "node".into(),
+            args: vec![crash_script.to_string_lossy().to_string()],
+            env: BTreeMap::new(),
+            display_name: None,
+            plugin_id: None,
+            used_debug_fallback: false,
+        };
+        let err_crash = McpSession::start(&spec_crash, &launcher, Duration::from_secs(5))
+            .err()
+            .expect("expected crash handshake error")
+            .to_string();
+        assert!(err_crash.contains("MCP initialize 握手失败"), "err={err_crash}");
+        assert!(err_crash.contains("MOCK_BOOT_CRASH_DETAIL"), "err={err_crash}");
     }
 }
