@@ -35,6 +35,10 @@ use crate::storage::{
     RegistryStore, UpsertOutcome, extract_or_load_pe_metadata, normalize_path_str,
     path_compare_key, read_app_readme, read_app_readme_asset, resolve_readme_or_exe_name,
 };
+use crate::updater::{
+    ReleaseEntry, UpdateAuthStatus, UpdateEventCallback, UpdateInstallResult, UpdateManager,
+    UpdateStatus, default_current_release_notes, normalize_proxy,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +61,15 @@ pub struct BootstrapPayload {
     pub version: String,
     #[serde(default)]
     pub open_settings: bool,
+    #[serde(default)]
+    pub open_settings_section: Option<String>,
+    #[serde(default)]
+    pub launched_after_update: bool,
+    #[serde(default)]
+    pub update_status: UpdateStatus,
+    pub update_auth: UpdateAuthStatus,
+    #[serde(default)]
+    pub current_changelog: Vec<ReleaseEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,25 +105,45 @@ pub struct AppPlatformService {
     builder: BuildRunner,
     monitor: ProcessMonitor,
     mcp_host: McpHostManager,
+    updater: UpdateManager,
     open_settings: bool,
+    open_settings_section: Option<String>,
+    launched_after_update: bool,
 }
 
 impl AppPlatformService {
     pub fn new(opts: &CliOptions) -> Result<Self> {
         let store = RegistryStore::open(opts.state_dir.as_deref())?;
+        let data_dir = store.data_dir().to_path_buf();
         let monitor = ProcessMonitor::new();
         if let Ok(prefs) = store.load_preferences() {
             monitor.set_poll_interval_ms(prefs.poll_interval_ms);
         }
         monitor.set_window_title_provider(Arc::new(crate::process::collect_window_titles_for_pids));
+        let updater = UpdateManager::new(data_dir);
         Ok(Self {
             store: Arc::new(store),
             launcher: AppLauncher::new(),
             builder: BuildRunner::new(),
             monitor,
             mcp_host: McpHostManager::new(),
+            updater,
             open_settings: opts.open_settings,
+            open_settings_section: opts.open_settings_section.clone(),
+            launched_after_update: opts.updated,
         })
+    }
+
+    pub fn updater(&self) -> &UpdateManager {
+        &self.updater
+    }
+
+    pub fn set_update_event_callback(&self, cb: UpdateEventCallback) {
+        self.updater.set_event_callback(cb);
+    }
+
+    pub fn start_update_checker(&self) {
+        self.updater.start_background_loop(Arc::clone(&self.store));
     }
 
     pub fn store(&self) -> &RegistryStore {
@@ -445,6 +478,7 @@ impl AppPlatformService {
             }
         }
 
+        self.updater.stop();
         self.stop_process_monitor();
     }
 
@@ -538,7 +572,8 @@ impl AppPlatformService {
                 }
             }
 
-            let root_path = Path::new(&app.root_path);
+            let root_buf = PathBuf::from(&app.root_path);
+            let root_path = root_buf.as_path();
             if root_path.is_dir() {
                 // 若用户尚未手动自定义别名（name == original_name），同步采用「README 标题 -> 主 .exe 名」命名规则
                 let fallback_plugin = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
@@ -561,6 +596,11 @@ impl AppPlatformService {
                         app.original_name = preferred_name;
                         dirty = true;
                     }
+                }
+
+                // 实时同步磁盘 mcp_config.json 的命令与参数变更，避免仓内配置更新后清册仍保留陈旧元数据
+                if sync_mcp_meta_from_disk(app, root_path) {
+                    dirty = true;
                 }
 
                 let need_infer = match app.build_config.as_ref() {
@@ -587,12 +627,18 @@ impl AppPlatformService {
             let _ = self.store.save_registry(&registry);
         }
 
+        let version = env!("CARGO_PKG_VERSION").to_string();
         Ok(BootstrapPayload {
             registry,
             preferences,
             data_dir: normalize_path_str(self.store.data_dir()),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: version.clone(),
             open_settings: self.open_settings,
+            open_settings_section: self.open_settings_section.clone(),
+            launched_after_update: self.launched_after_update,
+            update_status: self.updater.status(),
+            update_auth: self.updater.auth_status(),
+            current_changelog: default_current_release_notes(&version),
         })
     }
 
@@ -604,10 +650,76 @@ impl AppPlatformService {
         self.store.load_preferences()
     }
 
-    pub fn save_preferences(&self, prefs: AppPreferences) -> Result<AppPreferences> {
+    pub fn save_preferences(&self, mut prefs: AppPreferences) -> Result<AppPreferences> {
+        let old = self.store.load_preferences().unwrap_or_default();
+        if !prefs.update_proxy.trim().is_empty() {
+            prefs.update_proxy = normalize_proxy(&prefs.update_proxy)?;
+        }
         let saved = self.store.save_preferences(&prefs)?;
         self.monitor.set_poll_interval_ms(saved.poll_interval_ms);
+        self.updater.on_preferences_changed(&old, &saved);
         Ok(saved)
+    }
+
+    // ===== 自动更新与发布校验接口 =====
+
+    pub fn update_get_status(&self) -> UpdateStatus {
+        self.updater.status()
+    }
+
+    pub fn update_check_now(&self, auto_download: Option<bool>) -> Result<UpdateStatus> {
+        let prefs = self.store.load_preferences().unwrap_or_default();
+        Ok(self.updater.check_now(&prefs, auto_download))
+    }
+
+    pub fn update_download_now(&self) -> Result<UpdateStatus> {
+        let prefs = self.store.load_preferences().unwrap_or_default();
+        self.updater.download_now(&prefs)
+    }
+
+    pub fn update_cancel_download(&self) -> UpdateStatus {
+        self.updater.cancel_download()
+    }
+
+    pub fn update_install_now(&self) -> UpdateInstallResult {
+        self.updater.install_now()
+    }
+
+    pub fn update_open_release_page(&self) -> Result<()> {
+        self.updater.open_release_page()
+    }
+
+    pub fn update_reveal_installer(&self) -> Result<()> {
+        let path = self
+            .updater
+            .installer_cache_path()
+            .context("当前没有已下载的本地安装包")?;
+        self.reveal_in_explorer(&path.to_string_lossy())
+    }
+
+    pub fn update_dismiss_version(&self, version: Option<String>) -> Result<AppPreferences> {
+        let mut prefs = self.store.load_preferences().unwrap_or_default();
+        prefs.dismissed_update_version = version.and_then(|v| {
+            let trimmed = v.trim().to_string();
+            if trimmed.is_empty() { None } else { Some(trimmed) }
+        });
+        self.store.save_preferences(&prefs)
+    }
+
+    pub fn update_get_auth_status(&self) -> UpdateAuthStatus {
+        self.updater.auth_status()
+    }
+
+    pub fn update_save_token(&self, token: &str) -> Result<UpdateAuthStatus> {
+        self.updater.save_token(token)
+    }
+
+    pub fn update_clear_token(&self) -> Result<UpdateAuthStatus> {
+        self.updater.clear_token()
+    }
+
+    pub fn update_get_changelog(&self) -> Vec<ReleaseEntry> {
+        default_current_release_notes(env!("CARGO_PKG_VERSION"))
     }
 
     pub fn detect_single_path(&self, raw_path: &str) -> Result<DetectedAppCandidate> {
@@ -1170,6 +1282,17 @@ impl AppPlatformService {
                 updated.original_name = preferred_name;
             }
 
+            // 若 mcp_config.json 或构建方案在构建/更新过程中已演进，顺带同步至清册
+            let _ = sync_mcp_meta_from_disk(&mut updated, root_dir);
+            if updated
+                .build_config
+                .as_ref()
+                .is_some_and(|cfg| should_upgrade_legacy_build_config(root_dir, updated.kind, cfg))
+                && let Some(rec) = infer_recommended_build_config(root_dir, updated.kind, None)
+            {
+                updated.build_config = Some(rec);
+            }
+
             // 若本次构建以退出码 0 成功完成，按本次执行命令涵盖的产物范围记录已验证源码状态签名，
             // 避免增量构建脚本命中 SHA-256 跳过重写文件后仍因文件 mtime 晚于旧产物而死循环报「待更新」
             let build_snap = self.builder.get_status(app_id);
@@ -1372,6 +1495,61 @@ pub fn resolve_terminal_dir(path: &Path) -> Result<PathBuf> {
     Ok(parent.to_path_buf())
 }
 
+fn sync_mcp_meta_from_disk(app: &mut AppEntry, root_path: &Path) -> bool {
+    if app.kind != AppKind::TauriMcp {
+        return false;
+    }
+    let mcp_path = root_path.join("mcp_config.json");
+    let Ok(raw) = std::fs::read_to_string(&mcp_path) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    else {
+        return false;
+    };
+    let Some(servers) = json.get("mcpServers").and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    let Some((server_name, server_cfg)) = servers.iter().next() else {
+        return false;
+    };
+    let Some(command) = server_cfg
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let args: Vec<String> = server_cfg
+        .get("args")
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let Some(ref mut mcp) = app.mcp else {
+        return false;
+    };
+    let mut changed = false;
+    if mcp.server_name != *server_name {
+        mcp.server_name = server_name.clone();
+        changed = true;
+    }
+    if mcp.command != command {
+        mcp.command = command.to_string();
+        changed = true;
+    }
+    if mcp.args != args {
+        mcp.args = args;
+        changed = true;
+    }
+    changed
+}
+
 fn effective_icon_source(app: &AppEntry) -> String {
     if let Some(ref mcp) = app.mcp
         && let Some(ref exe) = mcp.standalone_exe
@@ -1462,8 +1640,12 @@ mod tests {
         })
         .unwrap();
 
-        let cmd_exe = std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
-        let added = svc.add_app_from_path(&cmd_exe, Some("CmdTest".to_string()), None).unwrap();
+        let sys_cmd = std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
+        let isolated_cmd = state_tmp.path().join("ap_ws_cmd_probe.exe");
+        std::fs::copy(&sys_cmd, &isolated_cmd).unwrap();
+        let added = svc
+            .add_app_from_path(&isolated_cmd.to_string_lossy(), Some("CmdTest".to_string()), None)
+            .unwrap();
         let app_id = added.app.id;
 
         let reg = svc
@@ -1484,6 +1666,7 @@ mod tests {
 
         let closed = svc.graceful_close_work_set("ws_dev").unwrap();
         assert_eq!(closed.len(), 2);
+        let _ = svc.kill_app_process_tree(&app_id, None);
 
         let after = svc.remove_work_set("ws_dev").unwrap();
         assert!(after.work_sets.is_empty());
@@ -1747,5 +1930,81 @@ mod tests {
         let found2 = boot2.registry.apps.iter().find(|a| a.id == a1.app.id).unwrap();
         assert_eq!(found2.name, "我的专属工作台");
         assert_eq!(found2.original_name, "开发平台");
+    }
+
+    #[test]
+    fn bootstrap_auto_syncs_mcp_config_and_upgrades_frontend_only_build_config() {
+        let state_tmp = TempDir::new().unwrap();
+        let ws_tmp = TempDir::new().unwrap();
+        let repo = ws_tmp.path().join("agent-mgr-sim");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("src-tauri/src")).unwrap();
+        std::fs::write(
+            repo.join("package.json"),
+            r#"{"name":"agent-mgr-sim","version":"0.1.0","scripts":{"build:mcp":"vite build --config vite.mcp.config.ts"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src-tauri/tauri.conf.json"),
+            r#"{"productName":"Agent Sim","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src-tauri/Cargo.toml"),
+            "[package]\nname = \"agent-sim\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"agent-sim-mcp\"\npath = \"src/main.rs\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("mcp_config.json"),
+            r#"{"mcpServers":{"agent-sim":{"command":"node","args":["${PLUGIN_ROOT}/bin/launch-mcp.mjs"]}}}"#,
+        )
+        .unwrap();
+
+        let svc = AppPlatformService::new(&CliOptions {
+            state_dir: Some(state_tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        let added = svc.add_app_from_path(&repo.to_string_lossy(), None, None).unwrap();
+
+        // 模拟旧版清册遗留的纯前端 buildConfig（npm run build:mcp）
+        let mut stale = added.app.clone();
+        stale.build_config = Some(BuildConfig {
+            command: "npm".to_string(),
+            args: vec!["run".to_string(), "build:mcp".to_string()],
+            working_dir: Some(normalize_path_str(&repo)),
+        });
+        svc.update_app(stale).unwrap();
+
+        // 仓库后续升级为直启纯 Rust MCP 二进制 + 增量构建脚本
+        std::fs::create_dir_all(repo.join("scripts")).unwrap();
+        std::fs::write(
+            repo.join("scripts/build-release.ps1"),
+            "param(\n  [string[]]$Target = @('all')\n)\n$valid = @('ui', 'agy', 'mcp', 'desktop')\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("mcp_config.json"),
+            r#"{"mcpServers":{"agent-sim":{"command":"./src-tauri/target/release/agent-sim-mcp.exe","args":["--plugin-root=${PLUGIN_ROOT}","--data_dir=${PLUGIN_DATA}"]}}}"#,
+        )
+        .unwrap();
+
+        let boot = svc.bootstrap().unwrap();
+        let healed = boot
+            .registry
+            .apps
+            .iter()
+            .find(|a| a.id == added.app.id)
+            .unwrap();
+        assert_eq!(
+            healed.mcp.as_ref().unwrap().command,
+            "./src-tauri/target/release/agent-sim-mcp.exe"
+        );
+        let bc = healed.build_config.as_ref().unwrap();
+        assert!(
+            bc.args.iter().any(|a| a.contains("scripts/build-release.ps1")),
+            "expected upgraded build-release.ps1 config, got {bc:?}"
+        );
+        assert!(bc.args.iter().any(|a| a == "agy,mcp"), "got {bc:?}");
     }
 }

@@ -4,8 +4,8 @@ kind: step
 id: 6
 title: NSIS安装包与GitHub自动更新发布体系
 milestone: M6
-status: planned
-status_label: 已立案待开工
+status: completed
+status_label: 全段收官
 summary: 按照 Tauri 桌面规范落地简体中文与双模式 NSIS 安装包、配套纯 Rust 无头 CLI、参考 Argus 的多线路断点续传与 SHA-256 校验自动更新引擎、状态栏/设置中心/更新详情对话框/右下角提示与托盘联动界面，以及自动化发版流水线并完成首个 GitHub Release 发布与真机闭环验收
 updated_at: "2026-12-30"
 docs:
@@ -16,7 +16,7 @@ docs:
 
 # 步骤 6：NSIS 安装包与 GitHub 自动更新发布体系
 
-> 状态：**⬜ 已立案待开工**（2026-12-30 已立案）｜ 对应[执行路线图](../学习目标实现步骤.md)
+> 状态：**✅ 全段收官**（2026-12-30 全段收官）｜ 对应[执行路线图](../学习目标实现步骤.md)
 
 完成步骤 1～5 后，`app-platform` 已经具备稳定的本地应用聚合、进程管控、MCP 右侧内嵌与三主题暖纸桌面体验。本步骤聚焦**正式分发与持续更新闭环**：按个人 Tauri 桌面规范打磨 Windows NSIS 中文双模式安装包与配套无头 CLI，参考 `Ray-lea/Argus` 的成熟更新架构落地应用内自动发现、后台断点续传下载、SHA-256 校验与一键安全升级体验，并打通 GitHub Release 自动化流水线与首个正式版本（`v0.2.0`）发布。
 
@@ -43,15 +43,19 @@ docs:
 
 ## 结果
 
-尚未开工（2026-12-30 已立案）。
+步骤 6 三个分段（`6.1`、`6.2`、`6.3`）全部收官并通过全仓质量门禁与多视角真机实测，正式打通了「`/tauri` 规范简体中文双模式 NSIS 安装包 → 应用内 Argus 风格自动更新与断点续传下载 → 项目级 `/release` Skill 一键打包与项目令牌发布 GitHub Release」完整闭环：
+
+1. **NSIS 简体中文双模式安装包与纯 Rust 无头 CLI（`6.1` / `cb70d48`）**：在 `src-tauri/tauri.conf.json` 落地 `installMode: "both"`（支持安装时选择当前用户或所有用户系统目录）与 `languages: ["SimpChinese", "English"]`，接入 `scripts/check-arch.mjs` 架构守护；新增纯 Rust 零 `tauri::*` 耦合无头工具 `app-platform-cli.exe` 与 `src/updater/` 自动更新引擎（稳定/测试双通道、GitHub 直连与加速代理多线路、私有仓库安全鉴权、HTTP `Range`/`If-Range` 断点续传、SHA-256 校验、跨重启缓存、安装/便携识别及 UAC 取消零重复弹窗的 `ShellExecuteExW` 拉起），完成 12 项薄命令转发、实时事件与托盘更新入口。
+2. **Argus 风格自动更新界面与双态微动效（`6.2` / `119b90f`）**：落地 `usePresence` / `useRetainedValue` 双态进出场过渡与 `prefers-reduced-motion` 降级；在设置面板新增「应用更新」分组（保持无边框顶栏清爽），底部状态栏集成版本号/下载进度/安装强调徽章与自定义右键「此版本不再提醒」，新增 Argus 风格多版本折叠 Markdown 更新详情对话框、右下角轻量提示卡与 `Ctrl+K` 快捷命令，完成内置浏览器暖纸/深色/浅白三主题验修。
+3. **项目级发版 Skill、自动化打包流水线与 `v0.2.0` 终验（`6.3` / `1572528`）**：新增项目级 `/release` 发版 Skill（`.agents/skills/release/SKILL.md`）、项目令牌模板（`.env.release.example`）、`CHANGELOG.md`、`scripts/release.mjs`、`scripts/build-installer.ps1`、`scripts/publish-release.ps1` 与 `.github/workflows/release.yml`；升级至 `0.2.0` 并构建验证 `app-platform_0.2.0_x64-setup.exe`（`3.71 MiB`）、便携版（`14.47 MiB`）、无头 CLI（`3.17 MiB`）、`latest.json` 与 `SHA256SUMS.txt`；完成隔离目录静默安装/版本自检/卸载注册表与干净卸载冒烟、全仓 39 项前端单测 + 84 项 Rust 测试 + `clippy` 零警告，以及 8 视角真机高 DPI 审图与 `WM_CLOSE` 零残留终验。
 
 ## 施工顺序
 
 | 段 | 文件夹 | 计划做什么 | 实际结果 | 状态 |
 |---|---|---|---|---|
-| 6.1 | [6.1-NSIS规范安装包与纯Rust自动更新引擎](6.1-NSIS规范安装包与纯Rust自动更新引擎/README.md) | 落地 `/tauri` 规范 NSIS 中文双模式配置、无头 CLI 与参考 Argus 的纯 Rust 多线路断点续传自动更新引擎及 Tauri 命令桥接 | 尚未开工 | ⬜ 待开工 |
-| 6.2 | [6.2-Argus风格自动更新界面与全链路微动效](6.2-Argus风格自动更新界面与全链路微动效/README.md) | 落地设置中心「应用更新」分组、状态栏版本/进度/安装徽章与右键不再提醒、更新详情对话框、右下角提醒卡与双态过渡动效 | 尚未开工 | ⬜ 待开工 |
-| 6.3 | [6.3-发版流水线NSIS真机终验与GitHub首次Release发布](6.3-发版流水线NSIS真机终验与GitHub首次Release发布/README.md) | 补齐发版脚本、清单生成与 GitHub Actions 流水线，构建并冒烟验收 `v0.2.0` NSIS 安装包，完成多视角真机审图并发布首个 GitHub Release | 尚未开工 | ⬜ 待开工 |
+| 6.1 | [6.1-NSIS规范安装包与纯Rust自动更新引擎](6.1-NSIS规范安装包与纯Rust自动更新引擎/README.md) | 落地 `/tauri` 规范 NSIS 中文双模式配置、无头 CLI 与参考 Argus 的纯 Rust 多线路断点续传自动更新引擎及 Tauri 命令桥接 | 已收官：NSIS 中文双模式配置、纯 Rust 无头 CLI、多源断点续传/SHA-256/UAC 容错更新引擎与 81 项 Rust 测试全绿 | ✅ 收官 |
+| 6.2 | [6.2-Argus风格自动更新界面与全链路微动效](6.2-Argus风格自动更新界面与全链路微动效/README.md) | 落地设置中心「应用更新」分组、状态栏版本/进度/安装徽章与右键不再提醒、更新详情对话框、右下角提醒卡与双态过渡动效 | 已收官：设置面板「应用更新」分组、状态栏徽章与右键不再提醒、Argus 更新详情对话框、右下角提示卡及三主题内置浏览器视觉验修与 39 项前端单测全绿 | ✅ 收官 |
+| 6.3 | [6.3-发版流水线NSIS真机终验与GitHub首次Release发布](6.3-发版流水线NSIS真机终验与GitHub首次Release发布/README.md) | 补齐项目级 `/release` 发版 Skill、打包/发布脚本与 CI 工作流，构建并冒烟验收 `v0.2.0` NSIS 安装包，完成真机审图并发布首个 GitHub Release | 已收官：项目级 `/release` Skill 与全套脚本落地，`0.2.0` NSIS 中文双模式包构建与静默安装卸载冒烟、全仓门禁及 8 视角真机高 DPI 审图与 `WM_CLOSE` 全通 | ✅ 收官 |
 
 ## 详细材料
 

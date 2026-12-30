@@ -2,20 +2,46 @@ import React, { useEffect, useState } from 'react';
 import {
   DEFAULT_PREFERENCES,
   DEFAULT_UI_ZOOM,
+  DEFAULT_UPDATE_AUTH_STATUS,
+  EMPTY_UPDATE_STATUS,
   MAX_UI_ZOOM,
   MIN_UI_ZOOM,
   UI_ZOOM_PRESETS,
   UI_ZOOM_STEP,
+  UPDATE_PROXY_PRESETS,
   clampUiZoom,
+  formatBytes,
+  formatShortTime,
+  isValidProxyPrefix,
   type AppPreferences,
   type ExitProcessPolicy,
   type McpDataDirMode,
   type SidebarSort,
   type ThemeId,
+  type UpdateAuthStatus,
+  type UpdateChannel,
+  type UpdateRoute,
+  type UpdateStatus,
 } from '../types';
-import { IconFolder, IconSettings, IconX } from './Icons';
+import {
+  IconCheck,
+  IconDownload,
+  IconExternal,
+  IconFolder,
+  IconRefresh,
+  IconSettings,
+  IconShieldCheck,
+  IconSparkles,
+  IconX,
+} from './Icons';
 
-export type SettingsSection = 'all' | 'appearance' | 'window' | 'performance' | 'system';
+export type SettingsSection =
+  | 'all'
+  | 'appearance'
+  | 'window'
+  | 'performance'
+  | 'updates'
+  | 'system';
 
 interface SettingsPanelProps {
   prefs: AppPreferences;
@@ -23,7 +49,19 @@ interface SettingsPanelProps {
   version?: string;
   canZoomUi: boolean;
   initialSection?: SettingsSection;
+  updateStatus?: UpdateStatus;
+  updateAuth?: UpdateAuthStatus;
+  installingUpdate?: boolean;
   onUpdatePrefs: (patch: Partial<AppPreferences>) => void;
+  onCheckUpdate?: () => void;
+  onDownloadUpdate?: () => void;
+  onCancelDownloadUpdate?: () => void;
+  onInstallUpdate?: () => void;
+  onOpenUpdateDialog?: () => void;
+  onOpenWhatsNew?: () => void;
+  onOpenReleasePage?: () => void;
+  onSaveUpdateToken?: (token: string) => Promise<void>;
+  onClearUpdateToken?: () => Promise<void>;
   onOpenDataDir?: () => void;
   onOpenShortcuts?: () => void;
   onClose: () => void;
@@ -34,6 +72,7 @@ const SECTION_TABS: { id: SettingsSection; label: string }[] = [
   { id: 'appearance', label: '外观与缩放' },
   { id: 'window', label: '窗口与托盘' },
   { id: 'performance', label: '性能与内嵌' },
+  { id: 'updates', label: '应用更新' },
   { id: 'system', label: '数据与快捷' },
 ];
 
@@ -101,21 +140,142 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   version,
   canZoomUi,
   initialSection = 'all',
+  updateStatus = EMPTY_UPDATE_STATUS,
+  updateAuth = DEFAULT_UPDATE_AUTH_STATUS,
+  installingUpdate = false,
   onUpdatePrefs,
+  onCheckUpdate,
+  onDownloadUpdate,
+  onCancelDownloadUpdate,
+  onInstallUpdate,
+  onOpenUpdateDialog,
+  onOpenWhatsNew,
+  onOpenReleasePage,
+  onSaveUpdateToken,
+  onClearUpdateToken,
   onOpenDataDir,
   onOpenShortcuts,
   onClose,
 }) => {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [confirmReset, setConfirmReset] = useState(false);
+  const isPresetProxy = (UPDATE_PROXY_PRESETS as readonly string[]).includes(prefs.updateProxy);
+  const [useCustomProxy, setUseCustomProxy] = useState(!isPresetProxy);
+  const [proxyDraft, setProxyDraft] = useState(isPresetProxy ? 'https://' : prefs.updateProxy);
+  const [proxyError, setProxyError] = useState<string | null>(null);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [tokenBusy, setTokenBusy] = useState(false);
 
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
 
+  useEffect(() => {
+    const presetHit = (UPDATE_PROXY_PRESETS as readonly string[]).includes(prefs.updateProxy);
+    if (!presetHit) {
+      setUseCustomProxy(true);
+      setProxyDraft(prefs.updateProxy);
+    }
+  }, [prefs.updateProxy]);
+
   const safeZoom = clampUiZoom(prefs.uiZoom);
   const zoomPercent = Math.round(safeZoom * 100);
   const show = (target: Exclude<SettingsSection, 'all'>) => section === 'all' || section === target;
+
+  const hasOfferedUpdate =
+    updateStatus.state === 'available' ||
+    updateStatus.state === 'downloading' ||
+    updateStatus.state === 'ready' ||
+    updateStatus.state === 'installing';
+  const updateBusy =
+    updateStatus.state === 'checking' ||
+    updateStatus.state === 'downloading' ||
+    updateStatus.state === 'installing' ||
+    installingUpdate;
+  const downloadPercent =
+    updateStatus.total && updateStatus.total > 0
+      ? Math.min(100, Math.floor((updateStatus.received / updateStatus.total) * 100))
+      : null;
+
+  const updateTitle = (() => {
+    const ver = updateStatus.version ? `v${updateStatus.version}` : '';
+    switch (updateStatus.state) {
+      case 'checking':
+        return '正在检查新版本…';
+      case 'upToDate':
+        return '当前已是最新版本';
+      case 'available':
+        return `发现新版本 ${ver}`;
+      case 'downloading':
+        return downloadPercent !== null
+          ? `正在下载 ${ver}（${downloadPercent}%）`
+          : `正在下载 ${ver}…`;
+      case 'ready':
+        return `${ver} 已准备就绪`;
+      case 'installing':
+        return '正在启动安装程序…';
+      case 'error':
+        return '检查或下载更新失败';
+      case 'disabled':
+        return '自动更新已禁用';
+      default:
+        return '检查 GitHub Release 新版本';
+    }
+  })();
+
+  const updateDetail = (() => {
+    const src = updateStatus.source || 'GitHub';
+    if (updateStatus.state === 'downloading') {
+      return updateStatus.total
+        ? `已下载 ${formatBytes(updateStatus.received)} / ${formatBytes(updateStatus.total)} · 来自 ${src}`
+        : `已下载 ${formatBytes(updateStatus.received)} · 来自 ${src}`;
+    }
+    if (updateStatus.state === 'ready') {
+      const sizeText = updateStatus.total ? ` · ${formatBytes(updateStatus.total)}` : '';
+      return `${updateStatus.verified ? 'SHA-256 校验通过' : '已完成下载'}${sizeText} · 来自 ${src}`;
+    }
+    if (updateStatus.state === 'available') {
+      const sizeText = updateStatus.total ? ` · 安装包约 ${formatBytes(updateStatus.total)}` : '';
+      return `来源 ${src}${sizeText}，点击「立即下载」或开启后台自动下载`;
+    }
+    if (updateStatus.checkedAt) {
+      return `上次检查 ${formatShortTime(updateStatus.checkedAt)}${updateStatus.source ? ` · 来自 ${updateStatus.source}` : ''}`;
+    }
+    return '从 GitHub Releases 自动发现正式版或测试版更新，支持加速代理与断点续传';
+  })();
+
+  const handleSaveCustomProxy = () => {
+    const trimmed = proxyDraft.trim();
+    if (!isValidProxyPrefix(trimmed)) {
+      setProxyError('请输入合法的 https:// 代理前缀，且不可包含 ? 或 # 参数');
+      return;
+    }
+    const normalized = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+    setProxyError(null);
+    setProxyDraft(normalized);
+    onUpdatePrefs({ updateProxy: normalized });
+  };
+
+  const handleSaveToken = async () => {
+    if (!onSaveUpdateToken || !tokenDraft.trim()) return;
+    setTokenBusy(true);
+    try {
+      await onSaveUpdateToken(tokenDraft.trim());
+      setTokenDraft('');
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleClearToken = async () => {
+    if (!onClearUpdateToken) return;
+    setTokenBusy(true);
+    try {
+      await onClearUpdateToken();
+    } finally {
+      setTokenBusy(false);
+    }
+  };
 
   const handleResetDefaults = () => {
     onUpdatePrefs({
@@ -129,7 +289,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       mcpKeepaliveLimit: DEFAULT_PREFERENCES.mcpKeepaliveLimit,
       mcpDataDirMode: DEFAULT_PREFERENCES.mcpDataDirMode,
       pollIntervalMs: DEFAULT_PREFERENCES.pollIntervalMs,
+      autoCheckUpdates: DEFAULT_PREFERENCES.autoCheckUpdates,
+      autoDownloadUpdates: DEFAULT_PREFERENCES.autoDownloadUpdates,
+      updateNotify: DEFAULT_PREFERENCES.updateNotify,
+      showWhatsNewAfterUpdate: DEFAULT_PREFERENCES.showWhatsNewAfterUpdate,
+      updateChannel: DEFAULT_PREFERENCES.updateChannel,
+      updateRoute: DEFAULT_PREFERENCES.updateRoute,
+      updateProxy: DEFAULT_PREFERENCES.updateProxy,
     });
+    setUseCustomProxy(false);
+    setProxyError(null);
     setConfirmReset(false);
   };
 
@@ -173,7 +342,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               className={`ap-settings-tab ${section === tab.id ? 'is-active' : ''}`}
               onClick={() => setSection(tab.id)}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.id === 'updates' && hasOfferedUpdate && (
+                <span className="ap-tab-dot" aria-label="有可用更新" />
+              )}
             </button>
           ))}
         </div>
@@ -574,6 +746,381 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       +
                     </button>
                   </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {show('updates') && (
+            <section className="ap-settings-section" aria-label="应用更新">
+              <div className="ap-settings-sec-head">
+                <h4>应用更新</h4>
+                <span>
+                  当前 v{version || updateStatus.currentVersion || '0.1.0'} ·{' '}
+                  {updateStatus.portable ? '便携运行态' : 'NSIS 安装版'}
+                </span>
+              </div>
+
+              <div className="ap-settings-card ap-update-status-card">
+                <div className="ap-update-status-top">
+                  <div className="ap-update-status-main">
+                    <div className="ap-update-status-title-row">
+                      <span
+                        className={`ap-update-status-icon ${
+                          updateStatus.state === 'ready'
+                            ? 'is-ok'
+                            : updateStatus.state === 'error'
+                              ? 'is-danger'
+                              : hasOfferedUpdate
+                                ? 'is-accent'
+                                : ''
+                        }`}
+                      >
+                        {updateStatus.state === 'ready' ? (
+                          <IconShieldCheck size={15} />
+                        ) : updateStatus.state === 'checking' ? (
+                          <IconRefresh size={14} className="ap-spin" />
+                        ) : updateStatus.state === 'downloading' ? (
+                          <IconDownload size={14} />
+                        ) : (
+                          <IconSparkles size={14} />
+                        )}
+                      </span>
+                      <strong className="ap-update-status-title">{updateTitle}</strong>
+                      {updateStatus.verified && updateStatus.state === 'ready' && (
+                        <span className="ap-badge is-ok">
+                          <IconCheck size={11} />
+                          <span>SHA-256 已校验</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="ap-settings-hint">{updateDetail}</div>
+                  </div>
+                </div>
+
+                {updateStatus.state === 'downloading' && (
+                  <div className="ap-update-progress-wrap" aria-label="更新下载进度">
+                    <div className="ap-update-progress-track">
+                      <div
+                        className={`ap-update-progress-fill ${
+                          downloadPercent === null ? 'is-indeterminate' : ''
+                        }`}
+                        style={{
+                          width: downloadPercent !== null ? `${downloadPercent}%` : '42%',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateStatus.error && (
+                  <div className="ap-update-error-box" role="alert">
+                    {updateStatus.error}
+                  </div>
+                )}
+
+                <div className="ap-update-actions">
+                  {hasOfferedUpdate && onOpenUpdateDialog && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm"
+                      onClick={onOpenUpdateDialog}
+                    >
+                      查看更新内容
+                    </button>
+                  )}
+
+                  {updateStatus.state === 'ready' && onInstallUpdate && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm ap-btn-primary"
+                      disabled={installingUpdate}
+                      onClick={onInstallUpdate}
+                    >
+                      {installingUpdate
+                        ? '正在启动安装程序…'
+                        : updateStatus.portable
+                          ? '运行安装包'
+                          : '重启并更新'}
+                    </button>
+                  )}
+
+                  {updateStatus.state === 'available' && onDownloadUpdate && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm ap-btn-primary"
+                      onClick={onDownloadUpdate}
+                    >
+                      <IconDownload size={12} />
+                      <span>立即下载</span>
+                    </button>
+                  )}
+
+                  {updateStatus.state === 'downloading' && onCancelDownloadUpdate && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm"
+                      onClick={onCancelDownloadUpdate}
+                    >
+                      暂停下载
+                    </button>
+                  )}
+
+                  {!hasOfferedUpdate && onCheckUpdate && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm"
+                      disabled={updateBusy}
+                      onClick={onCheckUpdate}
+                    >
+                      <IconRefresh size={12} className={updateStatus.state === 'checking' ? 'ap-spin' : undefined} />
+                      <span>{updateStatus.state === 'error' ? '重试检查' : '检查更新'}</span>
+                    </button>
+                  )}
+
+                  {onOpenReleasePage && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm ap-btn-subtle"
+                      onClick={onOpenReleasePage}
+                      style={{ marginLeft: 'auto' }}
+                    >
+                      <IconExternal size={11} />
+                      <span>GitHub 发布页</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ap-settings-card">
+                <label className="ap-settings-toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={prefs.autoCheckUpdates}
+                    onChange={(e) => onUpdatePrefs({ autoCheckUpdates: e.target.checked })}
+                  />
+                  <div>
+                    <div className="ap-settings-label">自动检查更新</div>
+                    <div className="ap-settings-hint">
+                      启动约 45 秒后检查一次，此后每 24 小时检查一次；失败后 6 小时自动重试
+                    </div>
+                  </div>
+                </label>
+
+                <div className="ap-settings-divider" />
+
+                <label className="ap-settings-toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={prefs.autoDownloadUpdates}
+                    onChange={(e) => onUpdatePrefs({ autoDownloadUpdates: e.target.checked })}
+                  />
+                  <div>
+                    <div className="ap-settings-label">发现新版本时自动在后台下载</div>
+                    <div className="ap-settings-hint">
+                      下载中断时自动保留断点，校验 SHA-256 通过后再提示安装，绝不强行打断当前工作
+                    </div>
+                  </div>
+                </label>
+
+                <div className="ap-settings-divider" />
+
+                <label className="ap-settings-toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={prefs.updateNotify}
+                    onChange={(e) => onUpdatePrefs({ updateNotify: e.target.checked })}
+                  />
+                  <div>
+                    <div className="ap-settings-label">有新版本时在右下角提醒</div>
+                    <div className="ap-settings-hint">
+                      每个新版本仅提醒一次；右键状态栏更新标记可选择「此版本不再提醒」
+                    </div>
+                  </div>
+                </label>
+
+                <div className="ap-settings-divider" />
+
+                <div className="ap-settings-row">
+                  <label className="ap-settings-toggle-row" style={{ flex: 1 }}>
+                    <input
+                      type="checkbox"
+                      checked={prefs.showWhatsNewAfterUpdate}
+                      onChange={(e) =>
+                        onUpdatePrefs({ showWhatsNewAfterUpdate: e.target.checked })
+                      }
+                    />
+                    <div>
+                      <div className="ap-settings-label">更新后首次打开显示更新内容</div>
+                      <div className="ap-settings-hint">
+                        升级完成重新打开窗口时展示本版本亮点，每个版本仅弹一次
+                      </div>
+                    </div>
+                  </label>
+                  {onOpenWhatsNew && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-sm"
+                      onClick={onOpenWhatsNew}
+                    >
+                      查看本版本更新
+                    </button>
+                  )}
+                </div>
+
+                <div className="ap-settings-divider" />
+
+                <div className="ap-field">
+                  <label htmlFor="ap-setting-update-channel">更新通道</label>
+                  <select
+                    id="ap-setting-update-channel"
+                    className="ap-select"
+                    value={prefs.updateChannel}
+                    onChange={(e) =>
+                      onUpdatePrefs({ updateChannel: e.target.value as UpdateChannel })
+                    }
+                  >
+                    <option value="stable">稳定版（推荐 · 仅接收正式发行版本）</option>
+                    <option value="beta">测试版（同时接收预发布版本，如 0.2.0-beta.1）</option>
+                  </select>
+                </div>
+
+                <div className="ap-settings-divider" />
+
+                <div className="ap-field">
+                  <label htmlFor="ap-setting-update-route">下载线路</label>
+                  <select
+                    id="ap-setting-update-route"
+                    className="ap-select"
+                    value={prefs.updateRoute}
+                    onChange={(e) =>
+                      onUpdatePrefs({ updateRoute: e.target.value as UpdateRoute })
+                    }
+                  >
+                    <option value="auto">自动（优先 GitHub 直连，失败自动切换加速代理）</option>
+                    <option value="direct">仅连接 GitHub 官方线路</option>
+                    <option value="proxy">仅使用加速代理</option>
+                  </select>
+                </div>
+
+                {(prefs.updateRoute === 'auto' || prefs.updateRoute === 'proxy') && (
+                  <>
+                    <div className="ap-settings-divider" />
+                    <div className="ap-field">
+                      <label htmlFor="ap-setting-update-proxy">GitHub 加速代理</label>
+                      <select
+                        id="ap-setting-update-proxy"
+                        className="ap-select"
+                        value={useCustomProxy ? '__custom__' : prefs.updateProxy}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__custom__') {
+                            setUseCustomProxy(true);
+                            setProxyDraft(
+                              (UPDATE_PROXY_PRESETS as readonly string[]).includes(prefs.updateProxy)
+                                ? 'https://'
+                                : prefs.updateProxy,
+                            );
+                            setProxyError(null);
+                          } else {
+                            setUseCustomProxy(false);
+                            setProxyError(null);
+                            onUpdatePrefs({ updateProxy: val });
+                          }
+                        }}
+                      >
+                        <option value="https://gh-proxy.com/">gh-proxy.com（默认预设）</option>
+                        <option value="https://gh-proxy.org/">gh-proxy.org（备用预设）</option>
+                        <option value="__custom__">自定义 HTTPS 代理前缀</option>
+                      </select>
+                      {useCustomProxy && (
+                        <div className="ap-proxy-custom-row">
+                          <input
+                            type="url"
+                            className="ap-input ap-mono"
+                            placeholder="https://mirror.example.com/"
+                            aria-label="自定义加速代理地址"
+                            value={proxyDraft}
+                            onChange={(e) => {
+                              setProxyDraft(e.target.value);
+                              setProxyError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSaveCustomProxy();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-sm"
+                            onClick={handleSaveCustomProxy}
+                          >
+                            保存代理
+                          </button>
+                        </div>
+                      )}
+                      {proxyError && <span className="ap-field-error">{proxyError}</span>}
+                      <span className="ap-settings-hint">
+                        仅接受 https:// 代理前缀；所有安装包下载后均经过严格 SHA-256 校验。
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                <div className="ap-settings-divider" />
+
+                <div className="ap-field">
+                  <div className="ap-settings-subhead">
+                    <label htmlFor="ap-setting-update-token">私有仓库鉴权（可选）</label>
+                    <span className={`ap-badge ${updateAuth.hasToken ? 'is-ok' : ''}`}>
+                      {updateAuth.source === 'saved'
+                        ? '已保存个人令牌'
+                        : updateAuth.source === 'env'
+                          ? '环境变量已就绪'
+                          : updateAuth.source === 'gh_cli'
+                            ? '已复用 gh 登录'
+                            : '公开直连'}
+                    </span>
+                  </div>
+                  <div className="ap-settings-hint">{updateAuth.hint}</div>
+                  {onSaveUpdateToken && (
+                    <div className="ap-proxy-custom-row">
+                      <input
+                        id="ap-setting-update-token"
+                        type="password"
+                        className="ap-input ap-mono"
+                        placeholder="粘贴只读 GitHub Token（仅本机私有目录保存，绝不外泄）"
+                        value={tokenDraft}
+                        onChange={(e) => setTokenDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleSaveToken();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-sm"
+                        disabled={tokenBusy || tokenDraft.trim().length < 8}
+                        onClick={() => void handleSaveToken()}
+                      >
+                        保存令牌
+                      </button>
+                      {updateAuth.source === 'saved' && onClearUpdateToken && (
+                        <button
+                          type="button"
+                          className="ap-btn ap-btn-sm ap-btn-danger"
+                          disabled={tokenBusy}
+                          onClick={() => void handleClearToken()}
+                        >
+                          清除
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </section>

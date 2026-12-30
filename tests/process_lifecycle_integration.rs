@@ -88,10 +88,12 @@ fn focuses_and_gracefully_closes_real_gui_window_and_respects_exit_policy() {
     let app_dir = TempDir::new().unwrap();
 
     // 使用系统自带 powershell.exe 拷贝为独占名启动极轻 WinForms 窗口，测试真实 EnumWindows + 唤出 + WM_CLOSE 温和关闭
-    let ps_exe = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
-    if !ps_exe.is_file() {
+    let sys_ps = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    if !sys_ps.is_file() {
         return;
     }
+    let ps_exe = app_dir.path().join("ap_ps_gui_probe_324.exe");
+    std::fs::copy(&sys_ps, &ps_exe).unwrap();
 
     let svc = AppPlatformService::new(&CliOptions {
         state_dir: Some(state_dir.path().to_path_buf()),

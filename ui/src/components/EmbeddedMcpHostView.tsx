@@ -34,6 +34,7 @@ interface EmbeddedMcpHostViewProps {
   onEmbeddedStopped?: (appId: string) => void;
   onRefreshRuntime?: () => void;
   onBackToIntro?: () => void;
+  onStartBuild?: (appId: string) => void;
 }
 
 interface MountedFrameState {
@@ -60,6 +61,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
       onEmbeddedStopped,
       onRefreshRuntime,
       onBackToIntro,
+      onStartBuild,
     },
     ref,
   ) => {
@@ -189,11 +191,12 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
       [handleStopAndFree],
     );
 
-    // 仅在用户显式点击「右侧直显」进入直显画布时才按需启动/复用保活会话；切回介绍页时隐藏保活不卸载
+    // 仅在用户显式点击「右侧直显」进入直显画布时才按需启动/复用保活会话；
+    // 若上次尝试失败（error 态且无存活会话），重进画布时自动重新连接（例如构建完成后返回直显）
     useEffect(() => {
       if (!visible || !targetApp || targetApp.kind !== 'tauri_mcp') return;
       const existing = frames[targetApp.id];
-      if (!existing) {
+      if (!existing || (!existing.loading && existing.error && !existing.session)) {
         void startOrAttach(targetApp, false);
       } else {
         setLruOrder((prev) => {
@@ -451,7 +454,7 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
                   <div className="ap-embed-overlay">
                     <div
                       className="ap-card"
-                      style={{ maxWidth: 460, display: 'flex', flexDirection: 'column', gap: 10 }}
+                      style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 10 }}
                     >
                       <strong style={{ color: 'var(--st-danger)' }}>
                         内嵌应用「{frame.appName}」连接失败或后端已退出
@@ -461,7 +464,10 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
                         style={{
                           fontSize: 11.5,
                           color: 'var(--fg-secondary)',
-                          wordBreak: 'break-all',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                          maxHeight: 180,
+                          overflowY: 'auto',
                         }}
                       >
                         {frame.error}
@@ -474,6 +480,22 @@ export const EmbeddedMcpHostView = forwardRef<EmbeddedMcpHostHandle, EmbeddedMcp
                             onClick={() => void startOrAttach(currentApp, true)}
                           >
                             重新启动并重连
+                          </button>
+                        )}
+                        {onStartBuild && (
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-sm"
+                            onClick={() => {
+                              setFrames((prev) => {
+                                const next = { ...prev };
+                                delete next[id];
+                                return next;
+                              });
+                              onStartBuild(id);
+                            }}
+                          >
+                            一键构建
                           </button>
                         )}
                         <button

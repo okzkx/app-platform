@@ -22,6 +22,9 @@ export interface PaletteItem {
     | 'theme:clean_white'
     | 'action:add'
     | 'action:settings'
+    | 'action:update-settings'
+    | 'action:check-update'
+    | 'action:whats-new'
     | 'action:shortcuts'
     | 'action:refresh';
 }
@@ -131,6 +134,27 @@ const STATIC_COMMANDS: Array<{
     subtitle: '集中调整暖纸/深色/浅白主题、80%–150% 原生缩放、托盘、轮询与 MCP 保活',
     keywords: 'settings prefs tray theme zoom 设置 面板 主题 缩放 托盘 偏好',
     badge: '动作',
+  },
+  {
+    commandId: 'action:check-update',
+    title: '检查应用更新（GitHub Releases）',
+    subtitle: '立即向 GitHub 检查新版本并同步拉取更新说明',
+    keywords: 'update upgrade release version github 检查 更新 升级 新版本',
+    badge: '更新',
+  },
+  {
+    commandId: 'action:update-settings',
+    title: '打开「应用更新」设置与下载线路',
+    subtitle: '配置自动检查、稳定/测试通道、GitHub 加速代理与私有仓库令牌',
+    keywords: 'update settings proxy channel 更新 设置 代理 通道 线路',
+    badge: '更新',
+  },
+  {
+    commandId: 'action:whats-new',
+    title: '查看当前版本更新内容',
+    subtitle: '打开更新日志弹窗浏览本版本新增功能与优化记录',
+    keywords: 'changelog whats new release notes 更新日志 更新内容 版本',
+    badge: '更新',
   },
   {
     commandId: 'action:shortcuts',

@@ -1,0 +1,73 @@
+name: Release Windows NSIS Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "可选指定版本号（默认使用当前工程版本）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 配置 Rust x64 稳定工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: 缓存 Cargo 构建依赖
+        uses: swatinem/rust-cache@v2
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 校验版本号与架构规范
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.version }}" -ne "") { "v${{ inputs.version }}" } else { "" }
+          if ($tag) {
+            node scripts/release.mjs verify $tag
+          } else {
+            node scripts/release.mjs verify
+          }
+          npm run check:arch
+          npm run typecheck
+          npm run test
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: 构建 Windows x64 简体中文双模式 NSIS 安装包与清单
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart('v', 'V') } elseif ("${{ inputs.version }}" -ne "") { "${{ inputs.version }}".TrimStart('v', 'V') } else { "" }
+          if ($ver) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Version $ver -Repo "${{ github.repository }}"
+          } else {
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Repo "${{ github.repository }}"
+          }
+
+      - name: 发布到 GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-release.ps1 -Version $ver -Repo "${{ github.repository }}" -SkipTagPush

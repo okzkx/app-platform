@@ -14,6 +14,22 @@ export type SidebarFilter =
 export type SidebarSort = 'default' | 'running_first' | 'recent' | 'name_asc' | 'group';
 export type McpDataDirMode = 'share_native' | 'isolated_sandbox';
 export type ExitProcessPolicy = 'keep_external_stop_managed' | 'graceful_close_platform_launched';
+export type UpdateChannel = 'stable' | 'beta';
+export type UpdateRoute = 'auto' | 'direct' | 'proxy';
+export type UpdatePhase =
+  | 'disabled'
+  | 'idle'
+  | 'checking'
+  | 'upToDate'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'installing'
+  | 'error';
+export type UpdateAuthSource = 'none' | 'saved' | 'env' | 'gh_cli';
+
+export const DEFAULT_UPDATE_PROXY = 'https://gh-proxy.com/';
+export const UPDATE_PROXY_PRESETS = ['https://gh-proxy.com/', 'https://gh-proxy.org/'] as const;
 
 export const MIN_UI_ZOOM = 0.8;
 export const MAX_UI_ZOOM = 1.5;
@@ -226,6 +242,54 @@ export interface AppPreferences {
   mcpKeepaliveLimit: number;
   mcpDataDirMode: McpDataDirMode;
   pollIntervalMs: number;
+  autoCheckUpdates: boolean;
+  autoDownloadUpdates: boolean;
+  updateNotify: boolean;
+  showWhatsNewAfterUpdate: boolean;
+  updateChannel: UpdateChannel;
+  updateRoute: UpdateRoute;
+  updateProxy: string;
+  dismissedUpdateVersion?: string | null;
+  lastSeenVersion?: string | null;
+}
+
+export interface ReleaseEntry {
+  version: string;
+  date: string;
+  notes: string;
+}
+
+export interface UpdateStatus {
+  state: UpdatePhase;
+  currentVersion: string;
+  version?: string | null;
+  releases: ReleaseEntry[];
+  pubDate?: number | null;
+  received: number;
+  total?: number | null;
+  error?: string | null;
+  checkedAt?: number | null;
+  source?: string | null;
+  portable: boolean;
+  sha256?: string | null;
+  verified: boolean;
+  installerName?: string | null;
+  installerPath?: string | null;
+  releaseUrl?: string | null;
+  checksEnded: number;
+}
+
+export interface UpdateAuthStatus {
+  hasToken: boolean;
+  source: UpdateAuthSource;
+  hint: string;
+}
+
+export interface UpdateInstallResult {
+  started: boolean;
+  cancelled: boolean;
+  shouldExit: boolean;
+  message: string;
 }
 
 export interface DetectedAppCandidate {
@@ -247,6 +311,11 @@ export interface BootstrapPayload {
   dataDir: string;
   version: string;
   openSettings?: boolean;
+  openSettingsSection?: string | null;
+  launchedAfterUpdate?: boolean;
+  updateStatus?: UpdateStatus;
+  updateAuth?: UpdateAuthStatus;
+  currentChangelog?: ReleaseEntry[];
 }
 
 export interface AddAppResult {
@@ -406,6 +475,58 @@ export const EMPTY_RUNTIME_OVERVIEW: RuntimeOverviewSnapshot = {
   recentEvents: [],
 };
 
+export const EMPTY_UPDATE_STATUS: UpdateStatus = {
+  state: 'idle',
+  currentVersion: '0.1.0',
+  version: null,
+  releases: [],
+  pubDate: null,
+  received: 0,
+  total: null,
+  error: null,
+  checkedAt: null,
+  source: null,
+  portable: true,
+  sha256: null,
+  verified: false,
+  installerName: null,
+  installerPath: null,
+  releaseUrl: null,
+  checksEnded: 0,
+};
+
+export const DEFAULT_UPDATE_AUTH_STATUS: UpdateAuthStatus = {
+  hasToken: false,
+  source: 'none',
+  hint: '公开仓库直连无需令牌；若仓库为私有，可登录 gh CLI 或填入只读 GitHub 访问令牌',
+};
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+export function formatShortTime(tsMs?: number | null): string {
+  if (!tsMs || !Number.isFinite(tsMs) || tsMs <= 0) return '';
+  const d = new Date(tsMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function isValidProxyPrefix(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'https:' && Boolean(u.hostname) && !u.search && !u.hash;
+  } catch {
+    return false;
+  }
+}
+
 export function formatMemoryMb(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
   const mb = bytes / (1024 * 1024);
@@ -444,4 +565,13 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   mcpKeepaliveLimit: 5,
   mcpDataDirMode: 'share_native',
   pollIntervalMs: 1500,
+  autoCheckUpdates: true,
+  autoDownloadUpdates: true,
+  updateNotify: true,
+  showWhatsNewAfterUpdate: true,
+  updateChannel: 'stable',
+  updateRoute: 'auto',
+  updateProxy: DEFAULT_UPDATE_PROXY,
+  dismissedUpdateVersion: null,
+  lastSeenVersion: null,
 };
