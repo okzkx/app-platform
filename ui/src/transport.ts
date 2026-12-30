@@ -2,7 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   DEFAULT_PREFERENCES,
+  DEFAULT_UPDATE_AUTH_STATUS,
   EMPTY_RUNTIME_OVERVIEW,
+  EMPTY_UPDATE_STATUS,
   type AddAppResult,
   type AppEntry,
   type AppPreferences,
@@ -23,8 +25,12 @@ import {
   type McpEmbeddedSessionDto,
   type McpSessionSummaryDto,
   type ProcessActionResult,
+  type ReleaseEntry,
   type RuntimeOverviewSnapshot,
   type SourceTargetInfo,
+  type UpdateAuthStatus,
+  type UpdateInstallResult,
+  type UpdateStatus,
   type WorkSet,
   type WorkSetLaunchResult,
 } from './types';
@@ -98,8 +104,22 @@ export interface AppPlatformTransport {
   removeWorkSet(workSetId: string): Promise<AppRegistryData>;
   launchWorkSet(workSetId: string): Promise<WorkSetLaunchResult>;
   gracefulCloseWorkSet(workSetId: string): Promise<ProcessActionResult[]>;
+  updateGetStatus(): Promise<UpdateStatus>;
+  updateCheckNow(autoDownload?: boolean | null): Promise<UpdateStatus>;
+  updateDownloadNow(): Promise<UpdateStatus>;
+  updateCancelDownload(): Promise<UpdateStatus>;
+  updateInstallNow(): Promise<UpdateInstallResult>;
+  updateOpenReleasePage(): Promise<void>;
+  updateRevealInstaller(): Promise<void>;
+  updateDismissVersion(version?: string | null): Promise<AppPreferences>;
+  updateGetAuthStatus(): Promise<UpdateAuthStatus>;
+  updateSaveToken(token: string): Promise<UpdateAuthStatus>;
+  updateClearToken(): Promise<UpdateAuthStatus>;
+  updateGetChangelog(): Promise<ReleaseEntry[]>;
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void;
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void;
+  subscribeUpdateStatus(handler: (status: UpdateStatus) => void): () => void;
+  subscribeOpenUpdateDialog(handler: () => void): () => void;
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void;
 }
 
@@ -339,12 +359,72 @@ class TauriAppTransport implements AppPlatformTransport {
     return invoke<ProcessActionResult[]>('workset_graceful_close', { workSetId });
   }
 
+  updateGetStatus(): Promise<UpdateStatus> {
+    return invoke<UpdateStatus>('update_get_status');
+  }
+
+  updateCheckNow(autoDownload?: boolean | null): Promise<UpdateStatus> {
+    return invoke<UpdateStatus>('update_check_now', {
+      autoDownload: autoDownload ?? null,
+    });
+  }
+
+  updateDownloadNow(): Promise<UpdateStatus> {
+    return invoke<UpdateStatus>('update_download_now');
+  }
+
+  updateCancelDownload(): Promise<UpdateStatus> {
+    return invoke<UpdateStatus>('update_cancel_download');
+  }
+
+  updateInstallNow(): Promise<UpdateInstallResult> {
+    return invoke<UpdateInstallResult>('update_install_now');
+  }
+
+  updateOpenReleasePage(): Promise<void> {
+    return invoke<void>('update_open_release_page');
+  }
+
+  updateRevealInstaller(): Promise<void> {
+    return invoke<void>('update_reveal_installer');
+  }
+
+  updateDismissVersion(version?: string | null): Promise<AppPreferences> {
+    return invoke<AppPreferences>('update_dismiss_version', {
+      version: version ?? null,
+    });
+  }
+
+  updateGetAuthStatus(): Promise<UpdateAuthStatus> {
+    return invoke<UpdateAuthStatus>('update_get_auth_status');
+  }
+
+  updateSaveToken(token: string): Promise<UpdateAuthStatus> {
+    return invoke<UpdateAuthStatus>('update_save_token', { token });
+  }
+
+  updateClearToken(): Promise<UpdateAuthStatus> {
+    return invoke<UpdateAuthStatus>('update_clear_token');
+  }
+
+  updateGetChangelog(): Promise<ReleaseEntry[]> {
+    return invoke<ReleaseEntry[]>('update_get_changelog');
+  }
+
   subscribeRuntimeSnapshot(handler: (snap: RuntimeOverviewSnapshot) => void): () => void {
     return this.subscribeEvent<RuntimeOverviewSnapshot>('ap://runtime-snapshot', handler);
   }
 
   subscribeLogLines(handler: (ev: LogLineEvent) => void): () => void {
     return this.subscribeEvent<LogLineEvent>('ap://log-line', handler);
+  }
+
+  subscribeUpdateStatus(handler: (status: UpdateStatus) => void): () => void {
+    return this.subscribeEvent<UpdateStatus>('ap://update-status', handler);
+  }
+
+  subscribeOpenUpdateDialog(handler: () => void): () => void {
+    return this.subscribeEvent<boolean>('ap://open-update-dialog', () => handler());
   }
 
   subscribeEvent<T>(eventName: string, handler: (payload: T) => void): () => void {
@@ -377,13 +457,105 @@ class MemoryPreviewTransport implements AppPlatformTransport {
     workSets: [],
   };
   private prefs: AppPreferences = { ...DEFAULT_PREFERENCES };
+  private updateStatus: UpdateStatus = { ...EMPTY_UPDATE_STATUS };
+  private updateAuth: UpdateAuthStatus = { ...DEFAULT_UPDATE_AUTH_STATUS };
+  private updateListeners = new Set<(status: UpdateStatus) => void>();
+  private previewChangelog: ReleaseEntry[] = [
+    {
+      version: '0.2.0',
+      date: '2026-12-30',
+      notes:
+        '### 新功能\n- 新增 Windows NSIS 简体中文双模式安装包（支持选择仅当前用户或所有用户系统目录）\n- 参考 Argus 落地应用内自动发现更新、多线路/加速代理断点续传下载与 SHA-256 校验\n- 设置中心新增「应用更新」分组，状态栏与托盘同步展示版本进度与快捷升级入口\n\n### 体验优化\n- 弹窗与更新提醒全面接入双态弹入弹出过渡与减弱动画降级',
+    },
+    {
+      version: '0.1.0',
+      date: '2026-12-27',
+      notes:
+        '### 初始里程碑\n- 完成源码 EXE、SEP-1865 MCP 右侧直显与普通桌面软件一站聚合\n- 落地暖纸浅色、深色模式与浅白模式三套主题与 80%–150% 原生缩放',
+    },
+  ];
+
+  constructor() {
+    this.initPreviewUpdateFromUrl();
+  }
+
+  private initPreviewUpdateFromUrl(): void {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('previewUpdate');
+    const theme = params.get('previewTheme');
+    if (theme === 'dark' || theme === 'clean_white' || theme === 'light') {
+      this.prefs.theme = theme;
+    }
+    if (!mode) return;
+    const baseOffer: UpdateStatus = {
+      ...EMPTY_UPDATE_STATUS,
+      currentVersion: '0.1.0',
+      version: '0.2.0',
+      releases: structuredClone(this.previewChangelog),
+      pubDate: Date.parse('2026-12-30T12:00:00Z'),
+      total: 12_845_056,
+      checkedAt: Date.now(),
+      source: 'GitHub',
+      portable: false,
+      sha256: '4a9f28e7c1049d6f8b3e12a0f5c4d2e9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3',
+      installerName: 'app-platform_0.2.0_x64-setup.exe',
+      releaseUrl: 'https://github.com/okzkx/app-platform/releases/tag/v0.2.0',
+      checksEnded: 1,
+    };
+    if (mode === 'ready') {
+      this.updateStatus = {
+        ...baseOffer,
+        state: 'ready',
+        received: 12_845_056,
+        verified: true,
+        installerPath: 'C:\\Users\\demo\\AppData\\Local\\app-platform\\updates\\app-platform_0.2.0_x64-setup.exe',
+      };
+    } else if (mode === 'downloading') {
+      this.updateStatus = {
+        ...baseOffer,
+        state: 'downloading',
+        received: 7_964_000,
+        verified: false,
+      };
+    } else if (mode === 'available') {
+      this.updateStatus = {
+        ...baseOffer,
+        state: 'available',
+        received: 0,
+        verified: false,
+      };
+    } else if (mode === 'error') {
+      this.updateStatus = {
+        ...EMPTY_UPDATE_STATUS,
+        state: 'error',
+        checkedAt: Date.now(),
+        error: 'GitHub：连接超时，请检查网络或切换至加速代理线路',
+        checksEnded: 1,
+      };
+    }
+  }
+
+  private emitUpdate(): void {
+    const snap = structuredClone(this.updateStatus);
+    for (const fn of this.updateListeners) fn(snap);
+  }
 
   async bootstrap(): Promise<BootstrapPayload> {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const openSection = params?.get('previewSettings') ?? null;
     return {
       registry: structuredClone(this.registry),
       preferences: structuredClone(this.prefs),
       dataDir: 'memory://preview',
       version: '0.1.0',
+      openSettings: Boolean(openSection),
+      openSettingsSection: openSection,
+      launchedAfterUpdate: params?.get('previewUpdate') === 'whatsnew',
+      updateStatus: structuredClone(this.updateStatus),
+      updateAuth: structuredClone(this.updateAuth),
+      currentChangelog: structuredClone(this.previewChangelog),
     };
   }
 
@@ -708,11 +880,120 @@ class MemoryPreviewTransport implements AppPlatformTransport {
     return [];
   }
 
+  async updateGetStatus(): Promise<UpdateStatus> {
+    return structuredClone(this.updateStatus);
+  }
+
+  async updateCheckNow(autoDownload?: boolean | null): Promise<UpdateStatus> {
+    this.updateStatus = {
+      ...this.updateStatus,
+      state: 'available',
+      currentVersion: '0.1.0',
+      version: '0.2.0',
+      releases: structuredClone(this.previewChangelog),
+      pubDate: Date.parse('2026-12-30T12:00:00Z'),
+      total: 12_845_056,
+      received: 0,
+      checkedAt: Date.now(),
+      source: 'GitHub',
+      portable: false,
+      sha256: '4a9f28e7c1049d6f8b3e12a0f5c4d2e9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3',
+      verified: false,
+      installerName: 'app-platform_0.2.0_x64-setup.exe',
+      releaseUrl: 'https://github.com/okzkx/app-platform/releases/tag/v0.2.0',
+      error: null,
+      checksEnded: this.updateStatus.checksEnded + 1,
+    };
+    this.emitUpdate();
+    if (autoDownload ?? this.prefs.autoDownloadUpdates) {
+      return this.updateDownloadNow();
+    }
+    return structuredClone(this.updateStatus);
+  }
+
+  async updateDownloadNow(): Promise<UpdateStatus> {
+    const total = this.updateStatus.total ?? 12_845_056;
+    this.updateStatus = {
+      ...this.updateStatus,
+      state: 'ready',
+      received: total,
+      total,
+      verified: true,
+      installerPath: 'memory://updates/app-platform_0.2.0_x64-setup.exe',
+      error: null,
+    };
+    this.emitUpdate();
+    return structuredClone(this.updateStatus);
+  }
+
+  async updateCancelDownload(): Promise<UpdateStatus> {
+    this.updateStatus = {
+      ...this.updateStatus,
+      state: 'available',
+      error: '下载已暂停，再次点击下载可从断点续传',
+    };
+    this.emitUpdate();
+    return structuredClone(this.updateStatus);
+  }
+
+  async updateInstallNow(): Promise<UpdateInstallResult> {
+    return {
+      started: true,
+      cancelled: false,
+      shouldExit: false,
+      message: '预览模式：已模拟启动 NSIS 安装程序',
+    };
+  }
+
+  async updateOpenReleasePage(): Promise<void> {}
+
+  async updateRevealInstaller(): Promise<void> {}
+
+  async updateDismissVersion(version?: string | null): Promise<AppPreferences> {
+    this.prefs = { ...this.prefs, dismissedUpdateVersion: version ?? null };
+    return structuredClone(this.prefs);
+  }
+
+  async updateGetAuthStatus(): Promise<UpdateAuthStatus> {
+    return structuredClone(this.updateAuth);
+  }
+
+  async updateSaveToken(token: string): Promise<UpdateAuthStatus> {
+    if (token.trim().length > 0) {
+      this.updateAuth = {
+        hasToken: true,
+        source: 'saved',
+        hint: '预览模式：已保存个人访问令牌',
+      };
+    }
+    return structuredClone(this.updateAuth);
+  }
+
+  async updateClearToken(): Promise<UpdateAuthStatus> {
+    this.updateAuth = { ...DEFAULT_UPDATE_AUTH_STATUS };
+    return structuredClone(this.updateAuth);
+  }
+
+  async updateGetChangelog(): Promise<ReleaseEntry[]> {
+    return structuredClone(this.previewChangelog);
+  }
+
   subscribeRuntimeSnapshot(): () => void {
     return () => {};
   }
 
   subscribeLogLines(): () => void {
+    return () => {};
+  }
+
+  subscribeUpdateStatus(handler: (status: UpdateStatus) => void): () => void {
+    this.updateListeners.add(handler);
+    return () => {
+      this.updateListeners.delete(handler);
+    };
+  }
+
+  subscribeOpenUpdateDialog(): () => void {
     return () => {};
   }
 

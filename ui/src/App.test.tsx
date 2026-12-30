@@ -6,7 +6,9 @@ import type { HostBridge } from './host/types';
 import type { AppPlatformTransport } from './transport';
 import {
   DEFAULT_PREFERENCES,
+  DEFAULT_UPDATE_AUTH_STATUS,
   EMPTY_RUNTIME_OVERVIEW,
+  EMPTY_UPDATE_STATUS,
   type AppPreferences,
   type AppRegistryData,
 } from './types';
@@ -356,8 +358,34 @@ function createMockHarness(
       message: '工作集已启动',
     })),
     gracefulCloseWorkSet: vi.fn(async () => []),
+    updateGetStatus: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateCheckNow: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateDownloadNow: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateCancelDownload: vi.fn(async () => structuredClone(EMPTY_UPDATE_STATUS)),
+    updateInstallNow: vi.fn(async () => ({
+      started: false,
+      cancelled: false,
+      shouldExit: false,
+      message: '',
+    })),
+    updateOpenReleasePage: vi.fn(async () => {}),
+    updateRevealInstaller: vi.fn(async () => {}),
+    updateDismissVersion: vi.fn(async (ver?: string | null) => {
+      prefs = { ...prefs, dismissedUpdateVersion: ver ?? null };
+      return structuredClone(prefs);
+    }),
+    updateGetAuthStatus: vi.fn(async () => structuredClone(DEFAULT_UPDATE_AUTH_STATUS)),
+    updateSaveToken: vi.fn(async () => ({
+      hasToken: true,
+      source: 'saved' as const,
+      hint: '已保存个人访问令牌',
+    })),
+    updateClearToken: vi.fn(async () => structuredClone(DEFAULT_UPDATE_AUTH_STATUS)),
+    updateGetChangelog: vi.fn(async () => []),
     subscribeRuntimeSnapshot: vi.fn(() => () => {}),
     subscribeLogLines: vi.fn(() => () => {}),
+    subscribeUpdateStatus: vi.fn(() => () => {}),
+    subscribeOpenUpdateDialog: vi.fn(() => () => {}),
     subscribeEvent: vi.fn(() => () => {}),
   };
 
