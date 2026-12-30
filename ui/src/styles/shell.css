@@ -3723,3 +3723,462 @@
     transition: none;
   }
 }
+
+/* ==========================================================================
+   Argus 风格自动更新界面（状态栏版本与进度徽章、设置更新卡片、更新详情对话框、右下角提醒与双态动效）
+   ========================================================================== */
+@keyframes ap-spin-anim {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ap-indeterminate-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.ap-root .ap-spin {
+  animation: ap-spin-anim 0.9s linear infinite;
+}
+
+.ap-root .ap-settings-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ap-root .ap-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--accent);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.ap-root .ap-update-status-card {
+  gap: 10px;
+}
+
+.ap-root .ap-update-status-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ap-root .ap-update-status-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ap-root .ap-update-status-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-update-status-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ap-root .ap-update-status-icon.is-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ap-root .ap-update-status-icon.is-ok {
+  background: var(--st-ok-bg);
+  color: var(--st-ok);
+}
+
+.ap-root .ap-update-status-icon.is-danger {
+  background: var(--st-danger-bg);
+  color: var(--st-danger);
+}
+
+.ap-root .ap-update-status-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-update-progress-wrap {
+  width: 100%;
+}
+
+.ap-root .ap-update-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.ap-root .ap-update-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ap-root .ap-update-progress-fill.is-indeterminate {
+  animation: ap-indeterminate-slide 1.25s ease-in-out infinite;
+}
+
+.ap-root .ap-update-error-box {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--st-danger-bg);
+  border: 1px solid color-mix(in srgb, var(--st-danger) 36%, var(--border));
+  color: var(--st-danger);
+  font-size: 11.5px;
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.ap-root .ap-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-proxy-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ap-root .ap-proxy-custom-row .ap-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ap-root .ap-field-error {
+  font-size: 11.5px;
+  color: var(--st-danger);
+}
+
+/* 状态栏版本与更新进度/安装徽章 */
+.ap-root .ap-status-ver-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ap-root .ap-status-ver-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-status-ver-btn.is-update {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ap-root .ap-status-ver-btn.is-update:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+}
+
+.ap-root .ap-status-ver-btn.is-ready {
+  background: var(--st-ok-bg);
+  border-color: color-mix(in srgb, var(--st-ok) 36%, var(--border));
+  color: var(--st-ok);
+  font-weight: 600;
+}
+
+.ap-root .ap-status-ver-btn.is-ready:hover {
+  background: color-mix(in srgb, var(--st-ok) 18%, transparent);
+  border-color: var(--st-ok);
+}
+
+/* 双态弹入弹出模态框（更新详情对话框） */
+.ap-root .ap-presence-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: var(--backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ap-root .ap-presence-backdrop[data-state='open'] {
+  opacity: 1;
+}
+
+.ap-root .ap-presence-backdrop[data-state='exit'] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 145ms;
+}
+
+.ap-root .ap-update-dialog {
+  width: min(620px, 94vw);
+  max-height: min(680px, 86vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--fg-primary);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  transform: translateY(8px) scale(0.968);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ap-root .ap-update-dialog[data-state='open'] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ap-root .ap-update-dialog[data-state='exit'] {
+  opacity: 0;
+  transform: translateY(4px) scale(0.976);
+  transition:
+    opacity 145ms cubic-bezier(0.4, 0, 1, 1),
+    transform 145ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.ap-root .ap-update-dialog-head {
+  padding: 15px 18px 13px;
+  background: var(--bg-topbar);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ap-root .ap-update-dialog-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.ap-root .ap-update-ver-flow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.ap-root .ap-update-dialog-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ap-root .ap-update-dialog-body > * {
+  flex-shrink: 0;
+}
+
+.ap-root .ap-update-meta-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+
+.ap-root .ap-update-notes-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ap-root .ap-release-entry {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.ap-root .ap-release-entry-head {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.ap-root .ap-release-entry-head:hover {
+  background: var(--bg-hover);
+}
+
+.ap-root .ap-release-entry-chevron {
+  display: inline-flex;
+  color: var(--fg-muted);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ap-root .ap-release-entry-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.ap-root .ap-release-entry-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ap-root .ap-release-entry-collapse.is-open {
+  grid-template-rows: 1fr;
+}
+
+.ap-root .ap-release-entry-inner {
+  overflow: hidden;
+}
+
+.ap-root .ap-release-entry-content {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+  user-select: text;
+}
+
+.ap-root .ap-update-dialog-foot {
+  padding: 11px 18px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ap-root .ap-update-dialog-foot-left,
+.ap-root .ap-update-dialog-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+/* 右下角 Argus 风格轻量更新提醒卡片（双态弹入弹出） */
+.ap-root .ap-update-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 38px;
+  z-index: 95;
+  width: min(352px, calc(100vw - 32px));
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--bg-card);
+  color: var(--fg-primary);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ap-root .ap-update-notice[data-state='open'] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ap-root .ap-update-notice[data-state='exit'] {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  pointer-events: none;
+  transition-duration: 150ms;
+}
+
+.ap-root .ap-update-notice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ap-root .ap-update-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-root .ap-spin,
+  .ap-root .ap-update-progress-fill.is-indeterminate {
+    animation: none;
+  }
+  .ap-root .ap-presence-backdrop,
+  .ap-root .ap-update-dialog,
+  .ap-root .ap-update-notice,
+  .ap-root .ap-release-entry-collapse,
+  .ap-root .ap-release-entry-chevron,
+  .ap-root .ap-update-progress-fill {
+    transition: none;
+  }
+}
