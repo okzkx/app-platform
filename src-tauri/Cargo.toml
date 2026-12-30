@@ -1,6 +1,6 @@
 [package]
 name = "app-platform-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "app-platform Tauri v2 桌面薄外壳"
 

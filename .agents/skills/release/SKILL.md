@@ -56,7 +56,7 @@ description: 按用户指定的版本号编译打包 app-platform 的 Windows x6
      - `latest.json`（或测试版 `beta.json`）
      - `SHA256SUMS.txt` 与 `release-notes.md`
 5. **NSIS 静默安装/卸载冒烟（默认执行）**：
-   - 在 `%TEMP%\ap-nsis-smoke-<ver>` 执行 `app-platform_<ver>_x64-setup.exe /S /D=<temp>`，校验 `app-platform.exe --version` 输出 `<ver>` 且 `uninstall.exe` 就位；随后执行 `uninstall.exe /S` 并清理临时目录。
+   - 在 `%TEMP%\ap-nsis-smoke-<ver>` 执行 `app-platform_<ver>_x64-setup.exe /S /CURRENTUSER /D=<temp>`，校验 `app-platform.exe`（通过 `Start-Process -Wait -RedirectStandardOutput` 运行 `--self-check` 并核对 `ProductVersion` 为 `<ver>`）与 `uninstall.exe` 及卸载注册表项就位；随后执行 `uninstall.exe /S _?=<temp>`，确认二进制与注册表均干净卸载并清理临时目录。
 6. **提交版本变更并发布 GitHub Release**：
    - 若本轮修改了版本文件、`Cargo.lock` 或 `CHANGELOG.md`，按 Windows UTF-8 无 BOM 提交规范提交 `chore(release): 发布 v<ver>` 并推送当前分支。
    - 运行发布脚本（若带 `dry-run` / `draft` 则透传 `-DryRun` / `-Draft`）：

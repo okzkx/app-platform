@@ -1,6 +1,6 @@
 {
   "name": "app-platform-ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "app-platform Windows 本地应用聚合与实时管理平台前端（Tauri v2 + React）",
