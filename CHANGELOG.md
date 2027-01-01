@@ -2,6 +2,19 @@
 
 本文件记录 `app-platform` 每个正式版本与测试版本的面向用户更新内容，遵循清晰中文分段结构；发版脚本会自动抽取对应版本段落写入 GitHub Release 说明与 `latest.json` / `beta.json` 更新清单。
 
+## [0.3.0] - 2027-01-01
+
+### 新增功能
+- **`app-platform.toml` 声明式文本驱动引擎（`app-platform/v1`）**：支持在任意项目根目录放置 `app-platform.toml` 统一声明显示名、分组、技术栈标签、`[mcp]` 右侧直显配置、`[[profiles]]` 多套启动方案、`[[builds]]` 按需构建方案与 `[[artifacts]]` 产物新鲜度核验，跳过脆弱框架启发式猜测并在启动/重检/构建刷新时自动热同步；详见 `docs/app-platform-manifest-guide.md`。
+- **本地服务 / 全栈 Web 应用形态（`LocalService`）与右侧预览**：
+  - 启动器原生兼容系统 `PATH` 命令与 Windows `.cmd`/`.bat` 脚本（如 `pnpm dev`、`node server/index.mjs`、`python`、`pwsh`），自动采集环形日志并安全管理整棵子进程树；
+  - 指挥卡新增可定位的 `app-platform.toml` 徽标、本地服务 HTTP 端口实时探活、启动方案下拉切换、快捷页面入口按钮、一键浏览器打开与工作台全高右侧 `<iframe>` 预览。
+- **无头 CLI 聚合管理命令**：`app-platform-cli.exe` 新增 `add <路径> [--name] [--group]` 与 `redetect [<ID> | --all]` 子命令，便于终端脚本与 AI Agent 批量聚合与刷新清单。
+
+### 优化与修复
+- 进程监控器屏蔽 `cmd.exe`/`node.exe`/`pwsh.exe`/`python.exe` 等通用运行时跨源误匹配，确保本地服务只精准追踪平台启动的自身进程树，绝不误伤无关系统进程。
+- 构建前置依赖检查自动识别 `pnpm`/`yarn` 工作区并跳过 `npm install` 补装，防止破坏 monorepo 依赖树。
+
 ## [0.2.0] - 2026-12-30
 
 ### 新增功能
