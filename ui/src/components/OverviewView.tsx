@@ -410,7 +410,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                           <span
                             className={`ap-badge ${
-                              isMcp ? 'is-accent' : app.kind === 'source_exe' ? 'is-info' : ''
+                              isMcp
+                                ? 'is-accent'
+                                : app.kind === 'source_exe' || app.kind === 'local_service'
+                                  ? 'is-info'
+                                  : ''
                             }`}
                           >
                             {appKindLabel(app.kind)}
@@ -443,22 +447,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                               <span>{isEmbedded ? '切入右侧直显' : '右侧直显'}</span>
                             </button>
                           ) : isRunning ? (
-                            <>
+                            app.kind === 'local_service' ? (
                               <button
                                 type="button"
                                 className="ap-btn ap-ov-action-btn ap-btn-sm"
-                                onClick={() => onFocusApp(app.id)}
+                                onClick={() => onSelectApp(app.id)}
                               >
-                                唤出窗口
+                                管理服务
                               </button>
-                              <button
-                                type="button"
-                                className="ap-btn ap-btn-sm"
-                                onClick={() => onGracefulCloseApp(app.id)}
-                              >
-                                温和关闭
-                              </button>
-                            </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-ov-action-btn ap-btn-sm"
+                                  onClick={() => onFocusApp(app.id)}
+                                >
+                                  唤出窗口
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-sm"
+                                  onClick={() => onGracefulCloseApp(app.id)}
+                                >
+                                  温和关闭
+                                </button>
+                              </>
+                            )
                           ) : (
                             <button
                               type="button"

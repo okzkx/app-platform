@@ -217,6 +217,14 @@ function createMockHarness(
     openInExplorer: vi.fn(async () => {}),
     revealInExplorer: vi.fn(async () => {}),
     openInTerminal: vi.fn(async () => {}),
+    openUrl: vi.fn(async () => {}),
+    checkUrlReady: vi.fn(async (url: string) => ({
+      url,
+      ready: false,
+      statusCode: null,
+      latencyMs: 1,
+      error: null,
+    })),
     launchApp: vi.fn(async (appId: string) => ({
       pid: 4321,
       appId,
@@ -1181,6 +1189,83 @@ describe('App workbench shell', () => {
     await waitFor(() => {
       expect(transport.updateDismissVersion).toHaveBeenCalledWith('0.2.0');
       expect(screen.getByRole('button', { name: 'v0.1.0' })).toBeInTheDocument();
+    });
+  });
+
+  it('renders manifest-driven local_service app with app-platform.toml badge, readiness, links and web preview', async () => {
+    const { transport, hostBridge } = createMockHarness(1.0, 'app_maple', 'workbench');
+    const baseBootstrap = await transport.bootstrap();
+    const mapleApp = {
+      id: 'app_maple',
+      name: 'MapleHeart',
+      originalName: 'MapleHeart',
+      kind: 'local_service' as const,
+      rootPath: 'D:\\Games\\MapleHeart',
+      entryPath: 'pnpm',
+      candidateExes: [],
+      profiles: [
+        {
+          id: 'dev',
+          name: '开发模式（含 Editor）',
+          exePath: 'pnpm',
+          args: ['dev'],
+          workingDir: 'D:\\Games\\MapleHeart',
+          env: {},
+          hideConsole: true,
+          readyUrl: 'http://127.0.0.1:5173/studio',
+          openMode: 'embed' as const,
+          links: [
+            { label: '打开 Editor', url: 'http://127.0.0.1:5173/studio' },
+            { label: '进入游戏', url: 'http://127.0.0.1:5173/' },
+          ],
+        },
+      ],
+      activeProfileId: 'dev',
+      manifestPath: 'D:\\Games\\MapleHeart\\app-platform.toml',
+      tech: 'Node / TypeScript',
+      peMeta: {},
+      group: '游戏工程',
+      tags: [],
+      note: '',
+      pinned: false,
+      addedAt: 3000,
+    };
+    vi.mocked(transport.bootstrap).mockResolvedValue({
+      ...baseBootstrap,
+      registry: {
+        ...baseBootstrap.registry,
+        apps: [...baseBootstrap.registry.apps, mapleApp],
+      },
+      preferences: {
+        ...baseBootstrap.preferences,
+        selectedAppId: 'app_maple',
+        activeView: 'workbench',
+      },
+    });
+    vi.mocked(transport.checkUrlReady).mockResolvedValue({
+      url: 'http://127.0.0.1:5173/studio',
+      ready: true,
+      statusCode: 200,
+      latencyMs: 5,
+      error: null,
+    });
+
+    render(<App transport={transport} hostBridge={hostBridge} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'app-platform.toml' })).toBeInTheDocument();
+      expect(screen.getByText(/服务就绪 · HTTP 200/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '打开 Editor' }));
+    expect(transport.openUrl).toHaveBeenCalledWith('http://127.0.0.1:5173/studio');
+
+    fireEvent.click(screen.getByRole('button', { name: '右侧预览' }));
+    await waitFor(() => {
+      expect(screen.getByTitle('MapleHeart 本地服务预览')).toHaveAttribute(
+        'src',
+        'http://127.0.0.1:5173/studio',
+      );
     });
   });
 });

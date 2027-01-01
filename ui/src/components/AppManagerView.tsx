@@ -465,6 +465,7 @@ export const AppManagerView: React.FC<AppManagerViewProps> = ({
           >
             <option value="all">全部类型</option>
             <option value="tauri_mcp">Tauri / MCP 内嵌</option>
+            <option value="local_service">本地服务</option>
             <option value="source_exe">源码 EXE</option>
             <option value="tauri_source">Tauri 源码</option>
             <option value="desktop_exe">普通软件</option>

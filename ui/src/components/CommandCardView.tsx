@@ -20,6 +20,7 @@ import {
   type LaunchProfile,
   type LogLine,
   type SourceTargetInfo,
+  type UrlReadinessDto,
 } from '../types';
 import { copyTextToClipboard } from './ContextMenu';
 import {
@@ -43,10 +44,13 @@ interface CommandCardViewProps {
   transport: AppPlatformTransport;
   initialFreshness?: FreshnessInfo | null;
   forceLogsNonce?: number;
+  isRunning?: boolean;
   isEmbeddedActive?: boolean;
   onOpenEmbedded?: () => void;
   onStopEmbedded?: () => void;
   onRestartEmbedded?: () => void;
+  onOpenWebPreview?: (url: string) => void;
+  onKillTree?: () => void;
   onEditApp: () => void;
   onRedetect: () => void;
   onRegistryChanged: (next: import('../types').AppRegistryData) => void;
@@ -87,10 +91,13 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   transport,
   initialFreshness = null,
   forceLogsNonce = 0,
+  isRunning = false,
   isEmbeddedActive = false,
   onOpenEmbedded,
   onStopEmbedded,
   onRestartEmbedded,
+  onOpenWebPreview,
+  onKillTree,
   onEditApp,
   onRedetect,
   onRegistryChanged,
@@ -119,13 +126,25 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
   const [newProfName, setNewProfName] = useState('');
   const [newProfExe, setNewProfExe] = useState(app.entryPath);
   const [newProfArgs, setNewProfArgs] = useState('');
+  const [urlReadyState, setUrlReadyState] = useState<UrlReadinessDto | null>(null);
   const prevBuildStateRef = useRef<BuildJobState | null>(null);
 
   const isMcp = app.kind === 'tauri_mcp';
+  const isLocalService = app.kind === 'local_service';
+  const activeProfile = useMemo(
+    () => app.profiles.find((p) => p.id === app.activeProfileId) ?? app.profiles[0] ?? null,
+    [app.profiles, app.activeProfileId],
+  );
+  const readyUrl = activeProfile?.readyUrl ?? null;
+  const profileLinks = useMemo(() => activeProfile?.links ?? [], [activeProfile]);
+  const primaryServiceUrl = readyUrl || profileLinks[0]?.url || null;
+  const showServiceBar = isLocalService || Boolean(readyUrl) || profileLinks.length > 0;
   const shouldProbeSource =
     app.kind === 'source_exe' ||
     app.kind === 'tauri_source' ||
     app.kind === 'tauri_mcp' ||
+    app.kind === 'local_service' ||
+    Boolean(app.manifestPath) ||
     Boolean(app.buildConfig);
   const isSourceProject = Boolean(
     freshness
@@ -290,6 +309,41 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
     });
     return unsub;
   }, [app.id, transport]);
+
+  // 本地服务 URL 探活（仅在声明了 readyUrl 时轻量探测，服务运行且未就绪前每 2.2s 轮询，就绪后停止高频轮询）
+  useEffect(() => {
+    if (!readyUrl) {
+      setUrlReadyState(null);
+      return;
+    }
+    let disposed = false;
+    let timer: number | null = null;
+    const probe = async () => {
+      try {
+        const res = await transport.checkUrlReady(readyUrl);
+        if (disposed) return;
+        setUrlReadyState(res);
+        if (isRunning && !res.ready) {
+          timer = window.setTimeout(() => void probe(), 2200);
+        }
+      } catch {
+        if (!disposed) {
+          setUrlReadyState({
+            url: readyUrl,
+            ready: false,
+            statusCode: null,
+            latencyMs: 0,
+            error: '探测异常',
+          });
+        }
+      }
+    };
+    void probe();
+    return () => {
+      disposed = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [app.id, readyUrl, isRunning, transport]);
 
   // 构建进行中时轮询构建结束态，构建成功后自动刷新目标产物、独立窗入口与新鲜度
   useEffect(() => {
@@ -502,6 +556,17 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
               <h2 style={{ margin: 0, fontSize: 17.5 }}>{app.name}</h2>
               <span className="ap-pill">{appKindLabel(app.kind)}</span>
               <span className="ap-pill">{app.group}</span>
+              {app.manifestPath && (
+                <button
+                  type="button"
+                  className="ap-pill ap-mono"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => void transport.revealInExplorer(app.manifestPath!)}
+                  title={`由文本清单驱动：${app.manifestPath}（点击定位）`}
+                >
+                  app-platform.toml
+                </button>
+              )}
               {app.peMeta.fileVersion && (
                 <span className="ap-pill ap-mono">v{app.peMeta.fileVersion}</span>
               )}
@@ -578,11 +643,53 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                   </button>
                 )}
               </>
+            ) : isLocalService && isRunning ? (
+              <>
+                {primaryServiceUrl && onOpenWebPreview && (
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-primary"
+                    onClick={() => onOpenWebPreview(primaryServiceUrl)}
+                    title={`在右侧画布预览：${primaryServiceUrl}`}
+                  >
+                    <IconEmbed size={13} />
+                    <span>右侧预览</span>
+                  </button>
+                )}
+                {primaryServiceUrl && (
+                  <button
+                    type="button"
+                    className="ap-btn"
+                    onClick={() =>
+                      void transport
+                        .openUrl(primaryServiceUrl)
+                        .catch((e) =>
+                          onNotify(`打开页面失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                        )
+                    }
+                    title={`在系统浏览器打开：${primaryServiceUrl}`}
+                  >
+                    <IconExternal size={12} />
+                    <span>浏览器打开</span>
+                  </button>
+                )}
+                {onKillTree && (
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-danger"
+                    onClick={onKillTree}
+                    title="终止该本地服务及其全部子进程树"
+                  >
+                    <IconStop size={10} />
+                    <span>停止服务</span>
+                  </button>
+                )}
+              </>
             ) : (
               <button
                 type="button"
                 className={`ap-btn ${
-                  isSourceProject && freshness?.status === 'missing_release'
+                  isSourceProject && freshness?.status === 'missing_release' && !isLocalService
                     ? ''
                     : 'ap-btn-primary'
                 }`}
@@ -590,7 +697,7 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
                 onClick={() => void handleLaunch()}
               >
                 <IconPlay size={12} />
-                <span>{launching ? '启动中...' : '一键启动'}</span>
+                <span>{launching ? '启动中...' : isLocalService ? '启动服务' : '一键启动'}</span>
               </button>
             )}
 
@@ -612,6 +719,116 @@ export const CommandCardView: React.FC<CommandCardViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 本地服务 / Web 启动方案与快捷入口条（文本驱动自 app-platform.toml） */}
+        {showServiceBar && (
+          <div
+            className="ap-freshness-banner"
+            style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+            role="region"
+            aria-label="本地服务与快捷入口"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 12.5 }}>
+                  {activeProfile?.name || '本地服务'}
+                </strong>
+                {urlReadyState?.ready ? (
+                  <span className="ap-badge is-ok ap-mono">
+                    服务就绪 · HTTP {urlReadyState.statusCode ?? 200}
+                  </span>
+                ) : isRunning ? (
+                  <span className="ap-badge is-info">运行中 · 等待端口就绪...</span>
+                ) : (
+                  <span className="ap-badge">未启动</span>
+                )}
+                {readyUrl && (
+                  <span className="ap-mono" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                    {readyUrl}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {app.profiles.length > 1 && (
+                  <select
+                    className="ap-select ap-build-preset-select"
+                    aria-label="切换启动方案"
+                    value={activeProfile?.id ?? ''}
+                    onChange={(e) => {
+                      const pid = e.target.value;
+                      void transport
+                        .setActiveProfile(app.id, pid)
+                        .then((next) => {
+                          onRegistryChanged(next);
+                          onNotify('已切换启动方案', 'ok');
+                        })
+                        .catch((err) =>
+                          onNotify(`切换启动方案失败：${err instanceof Error ? err.message : String(err)}`, 'error'),
+                        );
+                    }}
+                  >
+                    {app.profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {readyUrl && (
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-subtle ap-btn-sm"
+                    onClick={() =>
+                      void transport
+                        .checkUrlReady(readyUrl)
+                        .then(setUrlReadyState)
+                        .catch(() => {})
+                    }
+                    title="重新探测服务端口状态"
+                  >
+                    <IconRefresh size={11} />
+                    <span>检测端口</span>
+                  </button>
+                )}
+                {primaryServiceUrl && onOpenWebPreview && (
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-accent-soft ap-btn-sm"
+                    onClick={() => onOpenWebPreview(primaryServiceUrl)}
+                  >
+                    <IconEmbed size={11} />
+                    <span>右侧预览</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {profileLinks.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>快捷入口：</span>
+                {profileLinks.map((lnk) => (
+                  <button
+                    key={`${lnk.label}-${lnk.url}`}
+                    type="button"
+                    className="ap-btn ap-btn-sm"
+                    onClick={() =>
+                      void transport
+                        .openUrl(lnk.url)
+                        .catch((e) =>
+                          onNotify(`打开链接失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+                        )
+                    }
+                    title={`在浏览器打开：${lnk.url}`}
+                  >
+                    <IconExternal size={11} />
+                    <span>{lnk.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 源码工程构建与版本感知提醒条（覆盖全部源码工程；支持按需下拉切换构建方案，即使已最新也能随时切全套/仅前端/Debug 构建） */}
         {isSourceProject && (

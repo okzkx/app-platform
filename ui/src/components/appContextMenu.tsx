@@ -26,7 +26,9 @@ export interface AppContextMenuCallbacks {
   onLaunchApp?: (appId: string) => void;
   onFocusApp?: (appId: string) => void;
   onGracefulCloseApp?: (appId: string) => void;
+  onKillTreeApp?: (appId: string) => void;
   onRestartApp?: (appId: string) => void;
+  onOpenUrl?: (url: string) => void;
   onStartBuild?: (appId: string) => void;
   onCancelBuild?: (appId: string) => void;
   onOpenInExplorer?: (path: string) => void;
@@ -52,6 +54,10 @@ export function buildAppContextMenuItems(
   buildMeta?: { freshness?: FreshnessInfo | null; isBuilding?: boolean },
 ): ContextMenuEntry[] {
   const isMcp = app.kind === 'tauri_mcp';
+  const isLocalService = app.kind === 'local_service';
+  const activeProfile =
+    app.profiles.find((p) => p.id === app.activeProfileId) ?? app.profiles[0] ?? null;
+  const serviceUrl = activeProfile?.readyUrl || activeProfile?.links?.[0]?.url || null;
   const isRunning = Boolean(rt && rt.instanceCount > 0);
   const hasStandaloneExe = Boolean(
     app.mcp?.standaloneExe ||
@@ -92,29 +98,51 @@ export function buildAppContextMenuItems(
   }
 
   if (isRunning) {
-    if (cb.onFocusApp) {
-      items.push({
-        kind: 'item',
-        id: 'app-focus',
-        label: '唤出置顶窗口',
-        icon: <IconExternal size={13} />,
-        onSelect: () => cb.onFocusApp?.(app.id),
-      });
-    }
-    if (cb.onGracefulCloseApp) {
-      items.push({
-        kind: 'item',
-        id: 'app-close',
-        label: '温和关闭窗口',
-        icon: <IconStop size={12} />,
-        onSelect: () => cb.onGracefulCloseApp?.(app.id),
-      });
+    if (isLocalService) {
+      if (serviceUrl && cb.onOpenUrl) {
+        items.push({
+          kind: 'item',
+          id: 'app-open-service-url',
+          label: '在浏览器中打开服务页面',
+          icon: <IconExternal size={13} />,
+          onSelect: () => cb.onOpenUrl?.(serviceUrl),
+        });
+      }
+      if (cb.onKillTreeApp) {
+        items.push({
+          kind: 'item',
+          id: 'app-stop-service',
+          label: '停止服务（结束进程树）',
+          icon: <IconStop size={12} />,
+          danger: true,
+          onSelect: () => cb.onKillTreeApp?.(app.id),
+        });
+      }
+    } else {
+      if (cb.onFocusApp) {
+        items.push({
+          kind: 'item',
+          id: 'app-focus',
+          label: '唤出置顶窗口',
+          icon: <IconExternal size={13} />,
+          onSelect: () => cb.onFocusApp?.(app.id),
+        });
+      }
+      if (cb.onGracefulCloseApp) {
+        items.push({
+          kind: 'item',
+          id: 'app-close',
+          label: '温和关闭窗口',
+          icon: <IconStop size={12} />,
+          onSelect: () => cb.onGracefulCloseApp?.(app.id),
+        });
+      }
     }
     if (cb.onRestartApp) {
       items.push({
         kind: 'item',
         id: 'app-restart',
-        label: '重启应用',
+        label: isLocalService ? '重启服务' : '重启应用',
         icon: <IconRefresh size={13} />,
         onSelect: () => cb.onRestartApp?.(app.id),
       });
@@ -123,9 +151,19 @@ export function buildAppContextMenuItems(
     items.push({
       kind: 'item',
       id: 'app-launch',
-      label: isMcp ? '另开独立桌面窗' : '一键启动应用',
+      label: isMcp ? '另开独立桌面窗' : isLocalService ? '一键启动服务' : '一键启动应用',
       icon: isMcp ? <IconExternal size={13} /> : <IconPlay size={12} />,
       onSelect: () => cb.onLaunchApp?.(app.id),
+    });
+  }
+
+  if (app.manifestPath && cb.onRevealInExplorer) {
+    items.push({
+      kind: 'item',
+      id: 'app-reveal-manifest',
+      label: '定位 app-platform.toml 清单',
+      icon: <IconLocate size={13} />,
+      onSelect: () => cb.onRevealInExplorer?.(app.manifestPath!),
     });
   }
 
@@ -143,6 +181,7 @@ export function buildAppContextMenuItems(
     buildMeta?.freshness?.isSourceProject ||
       app.kind === 'source_exe' ||
       app.kind === 'tauri_source' ||
+      app.kind === 'local_service' ||
       app.buildConfig,
   );
   if (isBuildableSource) {

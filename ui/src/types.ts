@@ -1,6 +1,6 @@
 /** app-platform 前后端统一强类型模型（与纯 Rust `src/model/` 严格对齐） */
 
-export type AppKind = 'source_exe' | 'tauri_mcp' | 'tauri_source' | 'desktop_exe';
+export type AppKind = 'source_exe' | 'tauri_mcp' | 'tauri_source' | 'local_service' | 'desktop_exe';
 export type ThemeId = 'light' | 'dark' | 'clean_white';
 export type MainView = 'workbench' | 'manage' | 'processes' | 'overview';
 export type SidebarFilter =
@@ -8,6 +8,7 @@ export type SidebarFilter =
   | 'pinned'
   | 'running'
   | 'embedded'
+  | 'local_service'
   | 'source_exe'
   | 'desktop_exe'
   | 'tauri';
@@ -68,9 +69,26 @@ export function appKindLabel(kind: AppKind): string {
       return 'Tauri / MCP 内嵌';
     case 'tauri_source':
       return 'Tauri 源码';
+    case 'local_service':
+      return '本地服务';
     case 'desktop_exe':
       return '普通软件';
   }
+}
+
+export interface AppLink {
+  label: string;
+  url: string;
+}
+
+export type ProfileOpenMode = 'none' | 'browser' | 'embed';
+
+export interface UrlReadinessDto {
+  url: string;
+  ready: boolean;
+  statusCode?: number | null;
+  latencyMs: number;
+  error?: string | null;
 }
 
 export interface LaunchProfile {
@@ -81,6 +99,9 @@ export interface LaunchProfile {
   workingDir?: string | null;
   env: Record<string, string>;
   hideConsole: boolean;
+  readyUrl?: string | null;
+  openMode?: ProfileOpenMode;
+  links?: AppLink[];
 }
 
 export interface BuildConfig {
@@ -195,6 +216,8 @@ export interface AppEntry {
   addedAt: number;
   lastLaunchedAt?: number | null;
   lastOpenedAt?: number | null;
+  manifestPath?: string | null;
+  tech?: string | null;
   verifiedArtifactSigs?: Record<string, string>;
 }
 
@@ -298,9 +321,13 @@ export interface DetectedAppCandidate {
   rootPath: string;
   entryPath: string;
   candidateExes: string[];
+  profiles?: LaunchProfile[];
   buildConfig?: BuildConfig | null;
   mcp?: McpMeta | null;
   peMeta: PeMetadata;
+  manifestPath?: string | null;
+  tech?: string | null;
+  group?: string | null;
   reason: string;
   alreadyAdded: boolean;
 }

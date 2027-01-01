@@ -31,6 +31,7 @@ import {
   type UpdateAuthStatus,
   type UpdateInstallResult,
   type UpdateStatus,
+  type UrlReadinessDto,
   type WorkSet,
   type WorkSetLaunchResult,
 } from './types';
@@ -69,6 +70,8 @@ export interface AppPlatformTransport {
   openInExplorer(path: string): Promise<void>;
   revealInExplorer(path: string): Promise<void>;
   openInTerminal(path: string): Promise<void>;
+  openUrl(url: string): Promise<void>;
+  checkUrlReady(url: string): Promise<UrlReadinessDto>;
   launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance>;
   getAppLogs(appId: string, sinceSeq?: number | null, limit?: number | null): Promise<LogSnapshot>;
   clearAppLogs(appId: string): Promise<void>;
@@ -209,6 +212,14 @@ class TauriAppTransport implements AppPlatformTransport {
 
   openInTerminal(path: string): Promise<void> {
     return invoke<void>('app_open_in_terminal', { path });
+  }
+
+  openUrl(url: string): Promise<void> {
+    return invoke<void>('app_open_url', { url });
+  }
+
+  checkUrlReady(url: string): Promise<UrlReadinessDto> {
+    return invoke<UrlReadinessDto>('app_check_url_ready', { url });
   }
 
   launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance> {
@@ -693,6 +704,16 @@ class MemoryPreviewTransport implements AppPlatformTransport {
   async revealInExplorer(): Promise<void> {}
 
   async openInTerminal(): Promise<void> {}
+
+  async openUrl(url: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  async checkUrlReady(url: string): Promise<UrlReadinessDto> {
+    return { url, ready: false, statusCode: null, latencyMs: 0, error: '浏览器预览模式' };
+  }
 
   async launchApp(appId: string, profileId?: string | null): Promise<LaunchedInstance> {
     return {

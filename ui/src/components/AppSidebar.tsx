@@ -78,6 +78,7 @@ const FILTER_OPTIONS: { id: SidebarFilter; label: string; tone?: string }[] = [
   { id: 'pinned', label: '收藏', tone: 'has-pinned' },
   { id: 'running', label: '运行中', tone: 'has-running' },
   { id: 'embedded', label: '右侧内嵌', tone: 'has-embedded' },
+  { id: 'local_service', label: '本地服务', tone: 'has-source' },
   { id: 'source_exe', label: '源码', tone: 'has-source' },
   { id: 'desktop_exe', label: '普通软件' },
 ];
@@ -88,6 +89,8 @@ function shortKindTag(kind: AppEntry['kind']): string {
       return 'MCP';
     case 'tauri_source':
       return 'Tauri';
+    case 'local_service':
+      return '本地服务';
     case 'source_exe':
       return '源码 EXE';
     case 'desktop_exe':
@@ -216,6 +219,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     let pinned = 0;
     let running = 0;
     let embedded = 0;
+    let localService = 0;
     let source = 0;
     let desktop = 0;
     let activeEmbedded = 0;
@@ -229,6 +233,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       if (hasInst || hasEmbed) running += 1;
       if (hasEmbed) activeEmbedded += 1;
       if (app.kind === 'tauri_mcp') embedded += 1;
+      if (app.kind === 'local_service') localService += 1;
       if (app.kind === 'source_exe') source += 1;
       if (app.kind === 'desktop_exe') desktop += 1;
       if (rt) totalMem += rt.totalMemoryBytes;
@@ -239,6 +244,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       pinned,
       running,
       embedded,
+      local_service: localService,
       source_exe: source,
       desktop_exe: desktop,
       activeEmbedded,
@@ -253,6 +259,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       if (filter === 'pinned' && !app.pinned) return false;
       if (filter === 'running' && !running) return false;
       if (filter === 'embedded' && app.kind !== 'tauri_mcp') return false;
+      if (filter === 'local_service' && app.kind !== 'local_service') return false;
       if (filter === 'source_exe' && app.kind !== 'source_exe') return false;
       if (filter === 'desktop_exe' && app.kind !== 'desktop_exe') return false;
       if (filter === 'tauri' && app.kind !== 'tauri_mcp' && app.kind !== 'tauri_source') {

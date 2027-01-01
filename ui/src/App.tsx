@@ -129,6 +129,11 @@ export const App: React.FC<AppProps> = ({
   const [busyWorkSetId, setBusyWorkSetId] = useState<string | null>(null);
   const [embeddedAppIds, setEmbeddedAppIds] = useState<string[]>([]);
   const [activeEmbeddedAppId, setActiveEmbeddedAppId] = useState<string | null>(null);
+  const [webPreview, setWebPreview] = useState<{
+    appId: string;
+    url: string;
+    reloadNonce: number;
+  } | null>(null);
   const embedHostRef = useRef<EmbeddedMcpHostHandle>(null);
   const [editingApp, setEditingApp] = useState<import('./types').AppEntry | null>(null);
   const [runtime, setRuntime] = useState<RuntimeOverviewSnapshot>(EMPTY_RUNTIME_OVERVIEW);
@@ -696,6 +701,10 @@ export const App: React.FC<AppProps> = ({
         activeEmbeddedAppId === activeApp.id,
     );
 
+  const showingWebPreview =
+    prefs.activeView === 'workbench' &&
+    Boolean(activeApp && webPreview && webPreview.appId === activeApp.id);
+
   // 记录最近访问的应用与视图导航历史栈（供 Alt+← / Alt+→ 与顶栏按钮往返）
   useEffect(() => {
     if (!prefsLoaded) return;
@@ -941,7 +950,21 @@ export const App: React.FC<AppProps> = ({
   const handleSelectAppIntro = useCallback(
     (appId: string) => {
       setActiveEmbeddedAppId(null);
+      setWebPreview(null);
       updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+    },
+    [updatePrefs],
+  );
+
+  const handleOpenWebPreview = useCallback(
+    (appId: string, url: string) => {
+      setActiveEmbeddedAppId(null);
+      updatePrefs({ selectedAppId: appId, activeView: 'workbench' });
+      setWebPreview((prev) => ({
+        appId,
+        url,
+        reloadNonce: (prev?.reloadNonce ?? 0) + 1,
+      }));
     },
     [updatePrefs],
   );
@@ -1032,7 +1055,7 @@ export const App: React.FC<AppProps> = ({
         return;
       }
       const isRunning = Boolean(rt && rt.instanceCount > 0);
-      if (isRunning) {
+      if (isRunning && app.kind !== 'local_service') {
         void handleFocusApp(appId);
         return;
       }
@@ -1344,8 +1367,18 @@ export const App: React.FC<AppProps> = ({
       onGracefulCloseApp: (id) => {
         void handleGracefulCloseApp(id);
       },
+      onKillTreeApp: (id) => {
+        void handleKillTreeApp(id, null);
+      },
       onRestartApp: (id) => {
         void handleRestartApp(id);
+      },
+      onOpenUrl: (url) => {
+        void transport
+          .openUrl(url)
+          .catch((e) =>
+            showToast(`打开页面失败：${e instanceof Error ? e.message : String(e)}`, 'error'),
+          );
       },
       onStartBuild: handleStartBuildFromMenu,
       onCancelBuild: handleCancelBuildFromMenu,
@@ -1649,12 +1682,113 @@ export const App: React.FC<AppProps> = ({
                   />
                 )}
 
-                {prefs.activeView === 'workbench' && activeApp && !showingEmbedded && (
+                {showingWebPreview && activeApp && webPreview && (() => {
+                  const prof =
+                    activeApp.profiles.find((p) => p.id === activeApp.activeProfileId) ??
+                    activeApp.profiles[0] ??
+                    null;
+                  const links = prof?.links ?? [];
+                  const isSvcRunning = Boolean(
+                    runtimeByApp[activeApp.id] && runtimeByApp[activeApp.id].totalProcessCount > 0,
+                  );
+                  return (
+                    <div className="ap-embed-stage">
+                      <div className="ap-embed-strip">
+                        <div className="ap-embed-strip-left">
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-subtle ap-btn-sm"
+                            onClick={() => setWebPreview(null)}
+                          >
+                            <IconArrowLeft size={12} />
+                            <span>应用介绍</span>
+                          </button>
+                          <strong style={{ fontSize: 12.5 }}>{activeApp.name}</strong>
+                          <span className="ap-mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                            {webPreview.url}
+                          </span>
+                        </div>
+                        <div className="ap-embed-strip-right">
+                          {links.map((lnk) => (
+                            <button
+                              key={`${lnk.label}-${lnk.url}`}
+                              type="button"
+                              className={`ap-btn ap-btn-sm ${
+                                webPreview.url === lnk.url ? 'ap-btn-accent-soft' : 'ap-btn-subtle'
+                              }`}
+                              onClick={() =>
+                                setWebPreview((prev) =>
+                                  prev
+                                    ? { ...prev, url: lnk.url, reloadNonce: prev.reloadNonce + 1 }
+                                    : null,
+                                )
+                              }
+                            >
+                              {lnk.label}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-sm"
+                            onClick={() =>
+                              setWebPreview((prev) =>
+                                prev ? { ...prev, reloadNonce: prev.reloadNonce + 1 } : null,
+                              )
+                            }
+                          >
+                            刷新页面
+                          </button>
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-sm"
+                            onClick={() =>
+                              void transport
+                                .openUrl(webPreview.url)
+                                .catch((e) =>
+                                  showToast(
+                                    `打开浏览器失败：${e instanceof Error ? e.message : String(e)}`,
+                                    'error',
+                                  ),
+                                )
+                            }
+                          >
+                            浏览器打开
+                          </button>
+                          {isSvcRunning && (
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-danger ap-btn-sm"
+                              onClick={() => {
+                                void handleKillTreeApp(activeApp.id, null);
+                                setWebPreview(null);
+                              }}
+                            >
+                              停止服务
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="ap-embed-canvas-wrap">
+                        <iframe
+                          key={`${webPreview.appId}-${webPreview.url}-${webPreview.reloadNonce}`}
+                          className="ap-embed-iframe"
+                          title={`${activeApp.name} 本地服务预览`}
+                          src={webPreview.url}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {prefs.activeView === 'workbench' && activeApp && !showingEmbedded && !showingWebPreview && (
                   <CommandCardView
                     app={activeApp}
                     transport={transport}
                     initialFreshness={freshnessByApp[activeApp.id] ?? null}
                     forceLogsNonce={forceLogsNonce}
+                    isRunning={Boolean(
+                      runtimeByApp[activeApp.id] && runtimeByApp[activeApp.id].instanceCount > 0,
+                    )}
                     isEmbeddedActive={embeddedAppIdSet.has(activeApp.id)}
                     onOpenEmbedded={
                       activeApp.kind === 'tauri_mcp'
@@ -1675,6 +1809,8 @@ export const App: React.FC<AppProps> = ({
                           }
                         : undefined
                     }
+                    onOpenWebPreview={(url) => handleOpenWebPreview(activeApp.id, url)}
+                    onKillTree={() => void handleKillTreeApp(activeApp.id, null)}
                     onEditApp={() => setEditingApp(activeApp)}
                     onRedetect={() => void handleRedetect(activeApp.id)}
                     onRegistryChanged={setRegistry}

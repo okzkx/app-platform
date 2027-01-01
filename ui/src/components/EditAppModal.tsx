@@ -270,9 +270,13 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
           {(app.kind === 'source_exe' ||
             app.kind === 'tauri_source' ||
             app.kind === 'tauri_mcp' ||
+            app.kind === 'local_service' ||
+            Boolean(app.manifestPath) ||
             Boolean(app.buildConfig)) && (
             <div className="ap-field">
-              <label>Release 构建指令（仅在你手动点击构建时触发，留空则按项目类型自动推断）</label>
+              <label>
+                构建指令（{app.manifestPath ? '若项目含 app-platform.toml，推荐直接在清单中维护 [[builds]]' : '仅在手动点击构建时触发'}）
+              </label>
               <input
                 className="ap-input ap-mono"
                 value={buildCmd}
