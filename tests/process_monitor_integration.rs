@@ -44,6 +44,7 @@ fn detects_external_and_platform_instances_within_two_seconds() {
             working_dir: Some(app_dir.path().to_string_lossy().to_string()),
             env: Default::default(),
             hide_console: true,
+            ..Default::default()
         },
         true,
     )

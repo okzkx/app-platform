@@ -41,6 +41,7 @@ fn kills_entire_multi_process_tree_without_orphan_children() {
             working_dir: Some(app_dir.path().to_string_lossy().to_string()),
             env: Default::default(),
             hide_console: true,
+            ..Default::default()
         },
         true,
     )
@@ -121,6 +122,7 @@ fn focuses_and_gracefully_closes_real_gui_window_and_respects_exit_policy() {
             working_dir: Some(app_dir.path().to_string_lossy().to_string()),
             env: Default::default(),
             hide_console: true,
+            ..Default::default()
         },
         true,
     )

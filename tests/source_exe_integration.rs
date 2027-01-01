@@ -54,6 +54,7 @@ fn multi_profile_crud_switch_and_launch_end_to_end() {
                 working_dir: Some(proj_dir.path().to_string_lossy().to_string()),
                 env,
                 hide_console: true,
+                ..Default::default()
             },
             true,
         )

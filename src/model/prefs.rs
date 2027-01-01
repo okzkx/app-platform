@@ -64,6 +64,7 @@ pub enum SidebarFilter {
     Pinned,
     Running,
     Embedded,
+    LocalService,
     SourceExe,
     DesktopExe,
     Tauri,

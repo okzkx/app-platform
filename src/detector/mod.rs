@@ -1,8 +1,10 @@
-//! 三类四态应用智能探测引擎：
-//! 支持单个目录 / `.exe` / `.lnk` 精准识别与父目录批量扫描，严禁向目标目录写入任何私有文件。
+//! 应用智能探测引擎：
+//! - 优先读取项目根目录 `app-platform.toml` 声明式清单（文本驱动单源真相，零框架猜测）；
+//! - 未提供清单时兼容既有回退探测（MCP / Tauri / 源码 EXE / 普通桌面软件 `.exe` 与 `.lnk`），严禁向目标目录写入私有文件。
 
 pub mod desktop_exe;
 pub mod freshness;
+pub mod manifest;
 pub mod source_exe;
 pub mod tauri_detect;
 
@@ -90,8 +92,8 @@ pub fn candidate_to_entry(candidate: &DetectedAppCandidate, group: Option<&str>)
         entry_norm.clone()
     };
 
-    let mut profiles = Vec::new();
-    if !default_exe.is_empty() && default_exe.to_ascii_lowercase().ends_with(".exe") {
+    let mut profiles = candidate.profiles.clone();
+    if profiles.is_empty() && !default_exe.is_empty() && default_exe.to_ascii_lowercase().ends_with(".exe") {
         let work_dir = if candidate.kind == AppKind::SourceExe || candidate.kind == AppKind::TauriSource {
             Some(root_norm.clone())
         } else {
@@ -109,15 +111,20 @@ pub fn candidate_to_entry(candidate: &DetectedAppCandidate, group: Option<&str>)
             working_dir: work_dir,
             env: Default::default(),
             hide_console: false,
+            ready_url: None,
+            open_mode: Default::default(),
+            links: Vec::new(),
         });
     }
 
     let auto_group = group
         .map(str::trim)
         .filter(|g| !g.is_empty())
+        .or_else(|| candidate.group.as_deref().map(str::trim).filter(|g| !g.is_empty()))
         .unwrap_or(match candidate.kind {
             AppKind::SourceExe | AppKind::TauriSource => "源码工程",
             AppKind::TauriMcp => "效率插件",
+            AppKind::LocalService => "本地服务",
             AppKind::DesktopExe => "桌面工具",
         });
 
@@ -141,6 +148,8 @@ pub fn candidate_to_entry(candidate: &DetectedAppCandidate, group: Option<&str>)
         added_at: chrono::Utc::now().timestamp(),
         last_launched_at: None,
         last_opened_at: None,
+        manifest_path: candidate.manifest_path.clone(),
+        tech: candidate.tech.clone(),
         verified_artifact_sigs: Default::default(),
     }
 }
@@ -148,9 +157,10 @@ pub fn candidate_to_entry(candidate: &DetectedAppCandidate, group: Option<&str>)
 fn kind_sort_rank(kind: AppKind) -> u8 {
     match kind {
         AppKind::TauriMcp => 0,
-        AppKind::SourceExe => 1,
-        AppKind::TauriSource => 2,
-        AppKind::DesktopExe => 3,
+        AppKind::LocalService => 1,
+        AppKind::SourceExe => 2,
+        AppKind::TauriSource => 3,
+        AppKind::DesktopExe => 4,
     }
 }
 
@@ -220,9 +230,13 @@ fn detect_file(
             root_path: root_norm,
             entry_path: norm_exe,
             candidate_exes,
+            profiles: Vec::new(),
             build_config: source_exe::infer_build_config(&source_root, file_path),
             mcp: None,
             pe_meta: Default::default(),
+            manifest_path: None,
+            tech: None,
+            group: None,
             reason: "已选定源码工程内的可执行产物".to_string(),
             already_added: already,
         });
@@ -247,9 +261,13 @@ fn detect_file(
         root_path: root_norm,
         entry_path: norm_exe,
         candidate_exes,
+        profiles: Vec::new(),
         build_config: None,
         mcp: None,
         pe_meta: Default::default(),
+        manifest_path: None,
+        tech: None,
+        group: None,
         reason: "直接选定 Windows 可执行程序".to_string(),
         already_added: already,
     })
@@ -272,31 +290,37 @@ fn detect_directory(
 ) -> Result<DetectedAppCandidate> {
     let root_norm = normalize_path_str(dir);
 
-    // 1. 优先识别已接入 SEP-1865 MCP App 协议的 Tauri / 插件应用
+    // 0. 最高优先级：文本驱动 `app-platform.toml` 声明式清单（零框架猜测）
+    if let Some(mut cand) = manifest::detect_from_manifest(dir)? {
+        cand.already_added = is_already_added(existing_keys, &cand.root_path, &cand.entry_path);
+        return Ok(cand);
+    }
+
+    // 1. 兼容回退：已接入 SEP-1865 MCP App 协议的 Tauri / 插件应用
     if let Some(mut cand) = tauri_detect::detect_tauri_mcp(dir) {
         cand.already_added = is_already_added(existing_keys, &cand.root_path, &cand.entry_path);
         return Ok(cand);
     }
 
-    // 2. 识别未接入 MCP 的自有源码 Tauri 应用
+    // 2. 兼容回退：未接入 MCP 的自有源码 Tauri 应用
     if let Some(mut cand) = tauri_detect::detect_tauri_source(dir) {
         cand.already_added = is_already_added(existing_keys, &cand.root_path, &cand.entry_path);
         return Ok(cand);
     }
 
-    // 3. 识别带源码 EXE 工程（Cargo / CMake / .NET / Go / Electron）
+    // 3. 兼容回退：带源码 EXE 工程（Cargo / CMake / .NET / Go / Electron）
     if let Some(mut cand) = source_exe::detect_source_exe(dir) {
         cand.already_added = is_already_added(existing_keys, &cand.root_path, &cand.entry_path);
         return Ok(cand);
     }
 
-    // 4. 识别普通无源码桌面软件目录（严格只读，过滤卸载程序/更新器）
+    // 4. 兼容回退：普通无源码桌面软件目录（严格只读，过滤卸载程序/更新器）
     if let Some(mut cand) = desktop_exe::detect_desktop_dir(dir) {
         cand.already_added = is_already_added(existing_keys, &cand.root_path, &cand.entry_path);
         return Ok(cand);
     }
 
-    bail!("在目录 {root_norm} 中未检测到可运行的 EXE、源码工程或 MCP 应用配置")
+    bail!("在目录 {root_norm} 中未检测到 app-platform.toml 清单、可运行的 EXE、源码工程或 MCP 配置")
 }
 
 fn is_already_added(existing_keys: &HashSet<String>, root: &str, entry: &str) -> bool {

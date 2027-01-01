@@ -201,6 +201,8 @@ pub fn run(opts: CliOptions) {
             commands::app_open_in_explorer,
             commands::app_reveal_in_explorer,
             commands::app_open_in_terminal,
+            commands::app_open_url,
+            commands::app_check_url_ready,
             commands::app_launch,
             commands::app_get_logs,
             commands::app_clear_logs,

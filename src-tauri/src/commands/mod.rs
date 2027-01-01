@@ -8,7 +8,7 @@ use app_platform::mcp_host::{McpEmbeddedSessionDto, McpSessionSummaryDto};
 use app_platform::model::{
     AppEntry, AppPreferences, AppReadmeAssetDto, AppReadmeDto, AppRegistryData, BuildConfig,
     DetectedAppCandidate, FreshnessInfo, LaunchProfile, ProcessActionResult,
-    RuntimeOverviewSnapshot, WorkSet,
+    RuntimeOverviewSnapshot, UrlReadinessDto, WorkSet,
 };
 use app_platform::service::{
     AddAppResult, BatchAddResult, BootstrapPayload, BuildRefreshResult, WorkSetLaunchResult,
@@ -208,6 +208,26 @@ pub async fn app_open_in_terminal(state: State<'_, AppState>, path: String) -> R
         .await
         .map_err(|e| format!("打开系统终端任务异常：{e}"))?
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.open_url(&url))
+        .await
+        .map_err(|e| format!("打开链接任务异常：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_check_url_ready(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<UrlReadinessDto, String> {
+    let svc = state.service.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.check_url_ready(&url))
+        .await
+        .map_err(|e| format!("检测本地服务地址异常：{e}"))
 }
 
 #[tauri::command]

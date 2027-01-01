@@ -15,6 +15,7 @@ use crate::detector::freshness::{
     check_app_freshness_full, infer_recommended_build_config, record_verified_build_signatures,
     should_upgrade_legacy_build_config,
 };
+use crate::detector::manifest::{resolve_manifest_icon_path, sync_entry_from_manifest};
 use crate::detector::source_exe::{SourceTargetInfo, discover_source_targets};
 use crate::detector::{candidate_to_entry, detect_path, scan_parent_directory};
 use crate::launcher::{
@@ -25,7 +26,7 @@ use crate::mcp_host::{McpEmbeddedSessionDto, McpHostManager, McpSessionSummaryDt
 use crate::model::{
     AppEntry, AppKind, AppPreferences, AppReadmeAssetDto, AppReadmeDto, AppRegistryData,
     BuildConfig, DetectedAppCandidate, ExitProcessPolicy, FreshnessInfo, LaunchProfile,
-    ProcessActionResult, RuntimeOverviewSnapshot, WorkSet,
+    ProcessActionResult, RuntimeOverviewSnapshot, UrlReadinessDto, WorkSet,
 };
 use crate::process::{
     ProcessMonitor, RuntimeEventCallback, enumerate_main_windows_for_pids,
@@ -422,7 +423,10 @@ impl AppPlatformService {
             .with_context(|| format!("未找到应用：{app_id}"))?
             .clone();
 
-        let _ = self.graceful_close_app(app_id, Some(2200))?;
+        let close_res = self.graceful_close_app(app_id, Some(2200))?;
+        if !close_res.ok && app.kind == AppKind::LocalService {
+            let _ = self.kill_app_process_tree(app_id, None);
+        }
         let inst = self.launch_app(app_id, profile_id)?;
         let _ = self.monitor.poll_once(&reg.apps, &self.launcher, true);
         let msg = format!("已重启「{}」(新 PID {})", app.name, inst.pid);
@@ -473,8 +477,21 @@ impl AppPlatformService {
                 .into_iter()
                 .map(|i| i.app_id)
                 .collect();
+            let reg_apps = self
+                .store
+                .load_registry()
+                .map(|r| r.apps)
+                .unwrap_or_default();
             for app_id in platform_app_ids {
-                let _ = self.graceful_close_app(&app_id, Some(1200));
+                let is_service = reg_apps
+                    .iter()
+                    .find(|a| a.id == app_id)
+                    .is_some_and(|a| a.kind == AppKind::LocalService);
+                if is_service {
+                    let _ = self.kill_app_process_tree(&app_id, None);
+                } else {
+                    let _ = self.graceful_close_app(&app_id, Some(1200));
+                }
             }
         }
 
@@ -575,50 +592,59 @@ impl AppPlatformService {
             let root_buf = PathBuf::from(&app.root_path);
             let root_path = root_buf.as_path();
             if root_path.is_dir() {
-                // 若用户尚未手动自定义别名（name == original_name），同步采用「README 标题 -> 主 .exe 名」命名规则
-                let fallback_plugin = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
-                let primary_exe_str = effective_icon_source(app);
-                let primary_exe_opt = if primary_exe_str.trim().is_empty() {
-                    None
-                } else {
-                    Some(Path::new(&primary_exe_str))
-                };
-                if let Some(preferred_name) =
-                    resolve_readme_or_exe_name(root_path, fallback_plugin, primary_exe_opt)
-                {
-                    let user_kept_default =
-                        app.name == app.original_name || app.original_name.trim().is_empty();
-                    if user_kept_default && app.name != preferred_name {
-                        app.name = preferred_name.clone();
-                        app.original_name = preferred_name;
-                        dirty = true;
-                    } else if app.original_name != preferred_name {
-                        app.original_name = preferred_name;
-                        dirty = true;
-                    }
-                }
-
-                // 实时同步磁盘 mcp_config.json 的命令与参数变更，避免仓内配置更新后清册仍保留陈旧元数据
-                if sync_mcp_meta_from_disk(app, root_path) {
+                // 最高优先级：若存在 `app-platform.toml`，以文本清单实时同步元数据、MCP、启动方案与构建方案
+                let has_manifest = sync_entry_from_manifest(app, root_path);
+                if has_manifest {
                     dirty = true;
                 }
+                let manifest_driven = app.manifest_path.is_some()
+                    || root_path.join(crate::detector::manifest::MANIFEST_FILE_NAME).is_file();
 
-                let need_infer = match app.build_config.as_ref() {
-                    None => true,
-                    Some(cfg) => should_upgrade_legacy_build_config(root_path, app.kind, cfg),
-                };
-                if need_infer {
-                    let active_exe = app.effective_profile().exe_path;
-                    let exe_opt = if active_exe.trim().is_empty() {
+                if !manifest_driven {
+                    // 无清单时的兼容回退：同步「README 标题 -> 主 .exe 名」、mcp_config.json 与旧构建指令自愈
+                    let fallback_plugin = app.mcp.as_ref().map(|m| Path::new(&m.plugin_root));
+                    let primary_exe_str = effective_icon_source(app);
+                    let primary_exe_opt = if primary_exe_str.trim().is_empty() {
                         None
                     } else {
-                        Some(Path::new(&active_exe))
+                        Some(Path::new(&primary_exe_str))
                     };
-                    if let Some(rec) = infer_recommended_build_config(root_path, app.kind, exe_opt)
-                        && app.build_config.as_ref() != Some(&rec)
+                    if let Some(preferred_name) =
+                        resolve_readme_or_exe_name(root_path, fallback_plugin, primary_exe_opt)
                     {
-                        app.build_config = Some(rec);
+                        let user_kept_default =
+                            app.name == app.original_name || app.original_name.trim().is_empty();
+                        if user_kept_default && app.name != preferred_name {
+                            app.name = preferred_name.clone();
+                            app.original_name = preferred_name;
+                            dirty = true;
+                        } else if app.original_name != preferred_name {
+                            app.original_name = preferred_name;
+                            dirty = true;
+                        }
+                    }
+
+                    if sync_mcp_meta_from_disk(app, root_path) {
                         dirty = true;
+                    }
+
+                    let need_infer = match app.build_config.as_ref() {
+                        None => true,
+                        Some(cfg) => should_upgrade_legacy_build_config(root_path, app.kind, cfg),
+                    };
+                    if need_infer {
+                        let active_exe = app.effective_profile().exe_path;
+                        let exe_opt = if active_exe.trim().is_empty() {
+                            None
+                        } else {
+                            Some(Path::new(&active_exe))
+                        };
+                        if let Some(rec) = infer_recommended_build_config(root_path, app.kind, exe_opt)
+                            && app.build_config.as_ref() != Some(&rec)
+                        {
+                            app.build_config = Some(rec);
+                            dirty = true;
+                        }
                     }
                 }
             }
@@ -725,13 +751,17 @@ impl AppPlatformService {
     pub fn detect_single_path(&self, raw_path: &str) -> Result<DetectedAppCandidate> {
         let existing_keys = self.collect_existing_keys()?;
         let mut cand = detect_path(Path::new(raw_path), &existing_keys)?;
-        let icon_target = cand
-            .mcp
-            .as_ref()
-            .and_then(|m| m.standalone_exe.as_deref())
-            .unwrap_or(&cand.entry_path);
+        let manifest_icon = resolve_manifest_icon_path(Path::new(&cand.root_path));
+        let icon_target_buf = manifest_icon.unwrap_or_else(|| {
+            PathBuf::from(
+                cand.mcp
+                    .as_ref()
+                    .and_then(|m| m.standalone_exe.as_deref())
+                    .unwrap_or(&cand.entry_path),
+            )
+        });
         cand.pe_meta = extract_or_load_pe_metadata(
-            Path::new(icon_target),
+            &icon_target_buf,
             Path::new(&cand.root_path),
             self.store.icons_dir(),
         );
@@ -742,13 +772,17 @@ impl AppPlatformService {
         let existing_keys = self.collect_existing_keys()?;
         let mut list = scan_parent_directory(Path::new(parent_dir), &existing_keys)?;
         for cand in &mut list {
-            let icon_target = cand
-                .mcp
-                .as_ref()
-                .and_then(|m| m.standalone_exe.as_deref())
-                .unwrap_or(&cand.entry_path);
+            let manifest_icon = resolve_manifest_icon_path(Path::new(&cand.root_path));
+            let icon_target_buf = manifest_icon.unwrap_or_else(|| {
+                PathBuf::from(
+                    cand.mcp
+                        .as_ref()
+                        .and_then(|m| m.standalone_exe.as_deref())
+                        .unwrap_or(&cand.entry_path),
+                )
+            });
             cand.pe_meta = extract_or_load_pe_metadata(
-                Path::new(icon_target),
+                &icon_target_buf,
                 Path::new(&cand.root_path),
                 self.store.icons_dir(),
             );
@@ -911,18 +945,36 @@ impl AppPlatformService {
         refreshed.added_at = old.added_at;
         refreshed.last_launched_at = old.last_launched_at;
         refreshed.last_opened_at = old.last_opened_at;
-        if !old.profiles.is_empty() {
-            refreshed.profiles = old.profiles;
-            refreshed.active_profile_id = old.active_profile_id;
-        }
-        if let Some(old_build) = old.build_config
-            && !should_upgrade_legacy_build_config(
-                Path::new(&refreshed.root_path),
-                refreshed.kind,
-                &old_build,
-            )
-        {
-            refreshed.build_config = Some(old_build);
+        if refreshed.manifest_path.is_some() {
+            // 文本驱动模式下优先采用 `app-platform.toml` 声明的方案与构建指令，仅保留用户手工新增的 `prof_`/`target_` 方案
+            let manifest_ids: HashSet<String> =
+                refreshed.profiles.iter().map(|p| p.id.clone()).collect();
+            for old_prof in old.profiles {
+                if !manifest_ids.contains(&old_prof.id)
+                    && (old_prof.id.starts_with("prof_") || old_prof.id.starts_with("target_"))
+                {
+                    refreshed.profiles.push(old_prof);
+                }
+            }
+            if let Some(old_active) = old.active_profile_id
+                && refreshed.profiles.iter().any(|p| p.id == old_active)
+            {
+                refreshed.active_profile_id = Some(old_active);
+            }
+        } else {
+            if !old.profiles.is_empty() {
+                refreshed.profiles = old.profiles;
+                refreshed.active_profile_id = old.active_profile_id;
+            }
+            if let Some(old_build) = old.build_config
+                && !should_upgrade_legacy_build_config(
+                    Path::new(&refreshed.root_path),
+                    refreshed.kind,
+                    &old_build,
+                )
+            {
+                refreshed.build_config = Some(old_build);
+            }
         }
 
         let outcome = self.store.upsert_app(refreshed)?;
@@ -1243,6 +1295,9 @@ impl AppPlatformService {
                             working_dir: Some(updated.root_path.clone()),
                             env: Default::default(),
                             hide_console: false,
+                            ready_url: None,
+                            open_mode: Default::default(),
+                            links: Vec::new(),
                         });
                         updated.active_profile_id = Some("default".to_string());
                     } else if let Some(active) = updated.profiles.iter_mut().find(|p| {
@@ -1282,15 +1337,17 @@ impl AppPlatformService {
                 updated.original_name = preferred_name;
             }
 
-            // 若 mcp_config.json 或构建方案在构建/更新过程中已演进，顺带同步至清册
-            let _ = sync_mcp_meta_from_disk(&mut updated, root_dir);
-            if updated
-                .build_config
-                .as_ref()
-                .is_some_and(|cfg| should_upgrade_legacy_build_config(root_dir, updated.kind, cfg))
-                && let Some(rec) = infer_recommended_build_config(root_dir, updated.kind, None)
-            {
-                updated.build_config = Some(rec);
+            // 若 app-platform.toml 或 mcp_config.json 已演进，顺带同步至清册
+            if !sync_entry_from_manifest(&mut updated, root_dir) {
+                let _ = sync_mcp_meta_from_disk(&mut updated, root_dir);
+                if updated
+                    .build_config
+                    .as_ref()
+                    .is_some_and(|cfg| should_upgrade_legacy_build_config(root_dir, updated.kind, cfg))
+                    && let Some(rec) = infer_recommended_build_config(root_dir, updated.kind, None)
+                {
+                    updated.build_config = Some(rec);
+                }
             }
 
             // 若本次构建以退出码 0 成功完成，按本次执行命令涵盖的产物范围记录已验证源码状态签名，
@@ -1340,6 +1397,81 @@ impl AppPlatformService {
 
     pub fn mcp_cached_html(&self, app_id: &str) -> Option<String> {
         self.mcp_host.cached_html(app_id)
+    }
+
+    /// 在系统默认浏览器中安全打开受检的 `http://` / `https://` 本地服务或文档链接。
+    pub fn open_url(&self, raw_url: &str) -> Result<()> {
+        let trimmed = raw_url.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            bail!("仅允许打开 http:// 或 https:// 链接：{trimmed}");
+        }
+        let parsed = url::Url::parse(trimmed)
+            .with_context(|| format!("链接地址格式无效：{trimmed}"))?;
+        let final_url = parsed.as_str().to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", &final_url])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .with_context(|| format!("在系统浏览器打开链接失败：{final_url}"))?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Command::new("xdg-open")
+                .arg(&final_url)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .with_context(|| format!("打开链接失败：{final_url}"))?;
+            Ok(())
+        }
+    }
+
+    /// 快速探测本地服务 HTTP URL 是否已就绪（1200ms 超时，非阻塞主线程调用）。
+    pub fn check_url_ready(&self, raw_url: &str) -> UrlReadinessDto {
+        let trimmed = raw_url.trim().to_string();
+        let lower = trimmed.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            return UrlReadinessDto {
+                url: trimmed,
+                ready: false,
+                status_code: None,
+                latency_ms: 0,
+                error: Some("仅支持检测 http:// 或 https:// 地址".to_string()),
+            };
+        }
+        let start = Instant::now();
+        let cfg = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_millis(1200)))
+            .http_status_as_error(false)
+            .build();
+        let agent = ureq::Agent::new_with_config(cfg);
+        match agent.get(&trimmed).call() {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                UrlReadinessDto {
+                    url: trimmed,
+                    ready: code < 500,
+                    status_code: Some(code),
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    error: None,
+                }
+            }
+            Err(err) => UrlReadinessDto {
+                url: trimmed,
+                ready: false,
+                status_code: None,
+                latency_ms: start.elapsed().as_millis() as u64,
+                error: Some(err.to_string()),
+            },
+        }
     }
 
     /// 在系统资源管理器中直接打开目录（若目标为文件，则自动定位并高亮选中）。
@@ -1551,6 +1683,9 @@ fn sync_mcp_meta_from_disk(app: &mut AppEntry, root_path: &Path) -> bool {
 }
 
 fn effective_icon_source(app: &AppEntry) -> String {
+    if let Some(icon_path) = resolve_manifest_icon_path(Path::new(&app.root_path)) {
+        return normalize_path_str(icon_path);
+    }
     if let Some(ref mcp) = app.mcp
         && let Some(ref exe) = mcp.standalone_exe
         && !exe.is_empty()

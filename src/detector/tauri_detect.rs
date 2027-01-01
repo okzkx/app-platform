@@ -72,6 +72,7 @@ pub fn detect_tauri_mcp(dir: &Path) -> Option<DetectedAppCandidate> {
         root_path: root_norm.clone(),
         entry_path: root_norm.clone(),
         candidate_exes: all_exes,
+        profiles: Vec::new(),
         build_config: infer_recommended_build_config(dir, AppKind::TauriMcp, None),
         mcp: Some(McpMeta {
             config_path: normalize_path_str(&mcp_path),
@@ -84,6 +85,9 @@ pub fn detect_tauri_mcp(dir: &Path) -> Option<DetectedAppCandidate> {
             standalone_exe,
         }),
         pe_meta: Default::default(),
+        manifest_path: None,
+        tech: None,
+        group: None,
         reason,
         already_added: false,
     })
@@ -126,9 +130,13 @@ pub fn detect_tauri_source(dir: &Path) -> Option<DetectedAppCandidate> {
         root_path: root_norm,
         entry_path,
         candidate_exes,
+        profiles: Vec::new(),
         build_config,
         mcp: None,
         pe_meta: Default::default(),
+        manifest_path: None,
+        tech: None,
+        group: None,
         reason,
         already_added: false,
     })

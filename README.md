@@ -91,5 +91,6 @@ npm run release:publish -- -Version 0.2.0
 
 - **更新日志**：见 [CHANGELOG.md](CHANGELOG.md)。
 - **分层约束**：见 [AGENTS.md](AGENTS.md)（纯 Rust 业务层 `src/` 零 `tauri::*` 耦合，前端仅 `transport.ts` 与 `tauriHostBridge.ts` 接触 Tauri API）。
+- **`app-platform.toml` 文本驱动声明规范（推荐）**：见 [docs/app-platform-manifest-guide.md](docs/app-platform-manifest-guide.md)。
 - **Tauri 源码接入 MCP 右侧直显最小规范**：见 [docs/tauri-mcp-embed-guide.md](docs/tauri-mcp-embed-guide.md)。
 - **开发路线图与全步骤实测记录**：见 [.agents/steps/学习目标实现步骤.md](.agents/steps/学习目标实现步骤.md)。

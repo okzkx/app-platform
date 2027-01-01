@@ -124,6 +124,11 @@ pub fn infer_build_presets(
     if !root_dir.is_dir() {
         return Vec::new();
     }
+    if let Ok(Some((_, manifest))) = crate::detector::manifest::load_manifest(root_dir)
+        && !manifest.builds.is_empty()
+    {
+        return crate::detector::manifest::build_manifest_presets(root_dir, &manifest);
+    }
     let root_norm = normalize_path_str(root_dir);
     let pkg = read_package_json_meta(root_dir);
     let ps_cmd = preferred_powershell_cmd().to_string();
@@ -715,6 +720,11 @@ pub fn should_upgrade_legacy_build_config(
     kind: AppKind,
     cfg: &BuildConfig,
 ) -> bool {
+    if let Ok(Some((_, manifest))) = crate::detector::manifest::load_manifest(root_dir)
+        && !manifest.builds.is_empty()
+    {
+        return false;
+    }
     let is_default_tauri_build = cfg.command.eq_ignore_ascii_case("npm")
         && cfg.args.len() == 2
         && cfg.args[0] == "run"
@@ -791,6 +801,11 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
             hint: "应用目录不存在或暂不可访问。".to_string(),
             ..Default::default()
         };
+    }
+
+    // 最高优先级：若存在 `app-platform.toml` 声明式清单，完全按文本声明核验产物与构建方案，跳过启发式猜测
+    if let Ok(Some((_, manifest))) = crate::detector::manifest::load_manifest(root_dir) {
+        return crate::detector::manifest::check_manifest_freshness(app, &manifest);
     }
 
     let Some(tech) = detect_source_project_tech(root_dir, app.kind) else {
@@ -976,6 +991,10 @@ pub fn check_app_freshness_full(app: &AppEntry) -> FreshnessInfo {
 pub fn record_verified_build_signatures(app: &mut AppEntry, command_display: &str) {
     let root_dir = Path::new(&app.root_path);
     if !root_dir.is_dir() {
+        return;
+    }
+    if let Ok(Some((_, manifest))) = crate::detector::manifest::load_manifest(root_dir) {
+        crate::detector::manifest::record_manifest_verified_signatures(app, &manifest);
         return;
     }
     let Some(tech) = detect_source_project_tech(root_dir, app.kind) else {

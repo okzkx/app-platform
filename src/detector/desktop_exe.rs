@@ -69,9 +69,13 @@ pub fn detect_desktop_dir(dir: &Path) -> Option<DetectedAppCandidate> {
         root_path: normalize_path_str(dir),
         entry_path: primary,
         candidate_exes: candidates,
+        profiles: Vec::new(),
         build_config: None,
         mcp: None,
         pe_meta: Default::default(),
+        manifest_path: None,
+        tech: None,
+        group: None,
         reason: filtered_note,
         already_added: false,
     })

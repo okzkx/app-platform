@@ -637,10 +637,33 @@ fn collect_node_pids(node: &ProcessNodeDto, out: &mut Vec<u32>) {
     }
 }
 
+fn is_generic_runtime_exe(name_lower: &str) -> bool {
+    matches!(
+        name_lower,
+        "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "node.exe"
+            | "python.exe"
+            | "python3.exe"
+            | "bun.exe"
+            | "deno.exe"
+            | "uv.exe"
+            | "wt.exe"
+            | "conhost.exe"
+    )
+}
+
 fn collect_app_exe_keys(app: &AppEntry) -> HashSet<String> {
     let mut keys = HashSet::new();
     let mut push = |p: &str| {
-        if p.to_ascii_lowercase().ends_with(".exe") {
+        let lower = p.to_ascii_lowercase();
+        if lower.ends_with(".exe")
+            && Path::new(p)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_none_or(|n| !is_generic_runtime_exe(&n.to_ascii_lowercase()))
+        {
             keys.insert(path_compare_key(p));
         }
     };

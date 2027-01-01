@@ -67,6 +67,22 @@ pub fn extract_or_load_pe_metadata(
         }
     }
 
+    // 若显式传入了 PNG 图标文件（例如来自 app-platform.toml 的 icon 声明），直接只读缓存
+    if entry_path.is_file()
+        && entry_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        && let Some((cache_path, png_bytes)) = load_and_cache_png_file(entry_path, icons_cache_dir)
+    {
+        meta.icon_cache_path = Some(normalize_path_str(&cache_path));
+        meta.icon_data_url = Some(format!(
+            "data:image/png;base64,{}",
+            BASE64_STD.encode(&png_bytes)
+        ));
+        return meta;
+    }
+
     // 针对 Tauri / MCP 插件目录，尝试只读读取自带 PNG 图标并缓存
     if let Some((cache_path, png_bytes)) = find_and_cache_project_png(root_path, icons_cache_dir) {
         meta.icon_cache_path = Some(normalize_path_str(&cache_path));
@@ -77,6 +93,25 @@ pub fn extract_or_load_pe_metadata(
     }
 
     meta
+}
+
+fn load_and_cache_png_file(png_path: &Path, icons_cache_dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
+    let cache_path = cache_file_path_for(png_path, icons_cache_dir)?;
+    if cache_path.is_file()
+        && let Ok(bytes) = fs::read(&cache_path)
+        && bytes.starts_with(b"\x89PNG")
+    {
+        return Some((cache_path, bytes));
+    }
+    if let Ok(bytes) = fs::read(png_path)
+        && bytes.starts_with(b"\x89PNG")
+        && bytes.len() <= 512 * 1024
+    {
+        let _ = fs::create_dir_all(icons_cache_dir);
+        let _ = fs::write(&cache_path, &bytes);
+        return Some((cache_path, bytes));
+    }
+    None
 }
 
 fn cache_file_path_for(target: &Path, icons_cache_dir: &Path) -> Option<PathBuf> {

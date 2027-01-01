@@ -1,9 +1,9 @@
-//! `mcp_config.json` 与 `plugin.json` 解析器：
-//! - 兼容纯 Rust 直启二进制（如 `./target/release/projects-mgr-mcp.exe`）与 Node 启动脚本（如 `node ${PLUGIN_ROOT}/bin/launch-mcp.mjs`）；
+//! MCP 启动规格解析器：
+//! - 优先读取根目录 `app-platform.toml` 的 `[mcp]` 声明节，其次回退兼容 `mcp_config.json` 与 `plugin.json`；
+//! - 兼容纯 Rust 直启二进制（如 `./target/release/projects-mgr-mcp.exe`）与 Node/Python 启动脚本；
 //! - 默认按 `McpDataDirMode::ShareNative` 对齐 Antigravity 宿主将 `${PLUGIN_DATA}` 展开为空串，
 //!   让双宿应用回落各自原生数据目录，与独立窗口共享同一份序列化数据；
-//! - 显式开启 `McpDataDirMode::IsolatedSandbox` 时才分配隔离目录 `%LOCALAPPDATA%\app-platform\mcp-data\<app_id>\`；
-//! - 正确解析相对路径命令与环境变量。
+//! - 显式开启 `McpDataDirMode::IsolatedSandbox` 时才分配隔离目录 `%LOCALAPPDATA%\app-platform\mcp-data\<app_id>\`。
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::detector::manifest::load_manifest;
 use crate::model::McpDataDirMode;
 use crate::storage::normalize_path_str;
 
@@ -34,39 +35,85 @@ pub struct ResolvedMcpServerSpec {
     pub used_debug_fallback: bool,
 }
 
-/// 解析目标插件目录下的 `mcp_config.json` 与可选 `plugin.json`，按策略生成数据目录与展开后的启动参数。
+/// 解析目标插件目录下的 `app-platform.toml`（`[mcp]` 节优先）或 `mcp_config.json`，按策略生成数据目录与展开后的启动参数。
 pub fn resolve_mcp_server_spec(
     app_id: &str,
     plugin_root: &Path,
     platform_data_dir: &Path,
     data_dir_mode: McpDataDirMode,
 ) -> Result<ResolvedMcpServerSpec> {
-    let config_path = plugin_root.join("mcp_config.json");
-    if !config_path.is_file() {
-        bail!("未找到 MCP 配置文件：{}", config_path.display());
-    }
-
-    let raw = fs::read_to_string(&config_path)
-        .with_context(|| format!("读取 MCP 配置失败：{}", config_path.display()))?;
-    let json: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-        .with_context(|| format!("解析 MCP 配置 JSON 失败：{}", config_path.display()))?;
-
-    let servers = json
-        .get("mcpServers")
-        .and_then(Value::as_object)
-        .with_context(|| format!("mcp_config.json 缺少 mcpServers 字段：{}", config_path.display()))?;
-
-    let (server_name, server_obj) = servers
-        .iter()
-        .next()
-        .with_context(|| format!("mcpServers 为空：{}", config_path.display()))?;
-
-    let raw_cmd = server_obj
-        .get("command")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .with_context(|| format!("服务 {server_name} 缺少有效的 command 字段"))?;
+    let (server_name, raw_cmd, raw_args_owned, raw_env_owned, manifest_display_name, manifest_plugin_id) =
+        if let Ok(Some((_, manifest))) = load_manifest(plugin_root)
+            && let Some(mcp) = manifest.mcp
+            && !mcp.command.trim().is_empty()
+        {
+            let name = mcp
+                .server_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    plugin_root
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(ToString::to_string)
+                })
+                .unwrap_or_else(|| "mcp-server".to_string());
+            (
+                name,
+                mcp.command.trim().to_string(),
+                mcp.args,
+                mcp.env,
+                manifest.name.filter(|s| !s.trim().is_empty()),
+                mcp.plugin_id,
+            )
+        } else {
+            let config_path = plugin_root.join("mcp_config.json");
+            if !config_path.is_file() {
+                bail!(
+                    "未找到 app-platform.toml [mcp] 配置或 mcp_config.json：{}",
+                    plugin_root.display()
+                );
+            }
+            let raw = fs::read_to_string(&config_path)
+                .with_context(|| format!("读取 MCP 配置失败：{}", config_path.display()))?;
+            let json: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+                .with_context(|| format!("解析 MCP 配置 JSON 失败：{}", config_path.display()))?;
+            let servers = json
+                .get("mcpServers")
+                .and_then(Value::as_object)
+                .with_context(|| format!("mcp_config.json 缺少 mcpServers 字段：{}", config_path.display()))?;
+            let (server_name, server_obj) = servers
+                .iter()
+                .next()
+                .with_context(|| format!("mcpServers 为空：{}", config_path.display()))?;
+            let raw_cmd = server_obj
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .with_context(|| format!("服务 {server_name} 缺少有效的 command 字段"))?
+                .to_string();
+            let raw_args_owned: Vec<String> = server_obj
+                .get("args")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(ToString::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut raw_env_owned = BTreeMap::new();
+            if let Some(env_obj) = server_obj.get("env").and_then(Value::as_object) {
+                for (k, v) in env_obj {
+                    if let Some(vs) = v.as_str() {
+                        raw_env_owned.insert(k.clone(), vs.to_string());
+                    }
+                }
+            }
+            (server_name.clone(), raw_cmd, raw_args_owned, raw_env_owned, None, None)
+        };
 
     let plugin_root_norm = PathBuf::from(normalize_path_str(plugin_root));
     let (plugin_data_dir, data_str) = match data_dir_mode {
@@ -83,24 +130,18 @@ pub fn resolve_mcp_server_spec(
 
     let root_str = normalize_path_str(&plugin_root_norm);
 
-    let expanded_cmd = expand_placeholders(raw_cmd, &root_str, &data_str);
+    let expanded_cmd = expand_placeholders(&raw_cmd, &root_str, &data_str);
     let (resolved_cmd, used_debug_fallback) =
         resolve_command_with_debug_fallback(resolve_command_path(&expanded_cmd, &plugin_root_norm));
 
-    let raw_args: Vec<&str> = server_obj
-        .get("args")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-
-    let mut args = Vec::with_capacity(raw_args.len());
+    let mut args = Vec::with_capacity(raw_args_owned.len());
     let mut idx = 0;
-    while idx < raw_args.len() {
-        let cur = raw_args[idx];
+    while idx < raw_args_owned.len() {
+        let cur = raw_args_owned[idx].as_str();
         // 共享原生数据模式下，若配置采用两段式 ["--data-dir", "${PLUGIN_DATA}"]，成对省略避免把空串当成路径参数
         if data_str.is_empty()
             && is_data_dir_flag(cur)
-            && let Some(&next) = raw_args.get(idx + 1)
+            && let Some(next) = raw_args_owned.get(idx + 1)
             && is_plugin_data_placeholder(next)
         {
             idx += 2;
@@ -111,23 +152,21 @@ pub fn resolve_mcp_server_spec(
     }
 
     let mut env = BTreeMap::new();
-    if let Some(env_obj) = server_obj.get("env").and_then(Value::as_object) {
-        for (k, v) in env_obj {
-            if let Some(vs) = v.as_str() {
-                env.insert(k.clone(), expand_placeholders(vs, &root_str, &data_str));
-            }
-        }
+    for (k, v) in &raw_env_owned {
+        env.insert(k.clone(), expand_placeholders(v, &root_str, &data_str));
     }
     env.insert("PLUGIN_ROOT".to_string(), root_str);
     if !data_str.is_empty() {
         env.insert("PLUGIN_DATA".to_string(), data_str);
     }
 
-    let (plugin_id, display_name) = read_plugin_meta(&plugin_root_norm);
+    let (plugin_json_id, plugin_json_name) = read_plugin_meta(&plugin_root_norm);
+    let plugin_id = manifest_plugin_id.or(plugin_json_id);
+    let display_name = manifest_display_name.or(plugin_json_name);
 
     Ok(ResolvedMcpServerSpec {
         app_id: app_id.to_string(),
-        server_name: server_name.clone(),
+        server_name,
         plugin_root: plugin_root_norm,
         plugin_data_dir,
         command: resolved_cmd,

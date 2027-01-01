@@ -85,9 +85,13 @@ pub fn detect_source_exe(dir: &Path) -> Option<DetectedAppCandidate> {
         root_path: root_norm,
         entry_path,
         candidate_exes,
+        profiles: Vec::new(),
         build_config,
         mcp: None,
         pe_meta: Default::default(),
+        manifest_path: None,
+        tech: None,
+        group: None,
         reason,
         already_added: false,
     })

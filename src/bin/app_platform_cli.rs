@@ -24,6 +24,10 @@ fn print_help() {
 \n\
 子命令:\n\
   list                          列出应用清册中的所有聚合应用\n\
+  add <路径> [选项]             按目录/.exe/app-platform.toml 聚合添加应用\n\
+    --name <显示名>             自定义应用显示名\n\
+    --group <分组>              指定应用分组\n\
+  redetect [<ID> | --all]       按最新 app-platform.toml 或目录重新探测并刷新应用\n\
   prefs                         查看当前平台偏好配置摘要\n\
   update status                 查看当前更新缓存状态\n\
   update auth                   查看 GitHub Release 鉴权来源摘要（不输出明文凭据）\n\
@@ -52,6 +56,9 @@ fn run() -> anyhow::Result<ExitCode> {
     let mut show_version = false;
     let mut show_help = false;
     let mut download_flag = false;
+    let mut all_flag = false;
+    let mut custom_name: Option<String> = None;
+    let mut custom_group: Option<String> = None;
     let mut simulate_version: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
@@ -68,6 +75,30 @@ fn run() -> anyhow::Result<ExitCode> {
             json_output = true;
         } else if arg == "--download" {
             download_flag = true;
+        } else if arg == "--all" {
+            all_flag = true;
+        } else if let Some(val) = arg.strip_prefix("--name=") {
+            if !val.trim().is_empty() {
+                custom_name = Some(val.trim().to_string());
+            }
+        } else if arg == "--name" {
+            i += 1;
+            if let Some(next) = raw_args.get(i)
+                && !next.trim().is_empty()
+            {
+                custom_name = Some(next.trim().to_string());
+            }
+        } else if let Some(val) = arg.strip_prefix("--group=") {
+            if !val.trim().is_empty() {
+                custom_group = Some(val.trim().to_string());
+            }
+        } else if arg == "--group" {
+            i += 1;
+            if let Some(next) = raw_args.get(i)
+                && !next.trim().is_empty()
+            {
+                custom_group = Some(next.trim().to_string());
+            }
         } else if let Some(val) = arg.strip_prefix("--simulate-version=") {
             if !val.trim().is_empty() {
                 simulate_version = Some(val.trim().to_string());
@@ -153,7 +184,75 @@ fn run() -> anyhow::Result<ExitCode> {
             } else {
                 println!("应用清册共 {} 项：", reg.apps.len());
                 for app in &reg.apps {
-                    println!("  - {} [{:?}] ({})", app.name, app.kind, app.root_path);
+                    let tag = if app.manifest_path.is_some() { " [toml]" } else { "" };
+                    println!("  - {} [{:?}]{} ({})", app.name, app.kind, tag, app.root_path);
+                }
+            }
+        }
+        Some("add") => {
+            let target = positional
+                .get(1)
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("请提供要聚合的应用目录或 .exe 路径：app-platform-cli add <路径>"))?;
+            let res = service.add_app_from_path(target, custom_name, custom_group)?;
+            if json_output {
+                println!("{}", serde_json::to_string_pretty(&res.app)?);
+            } else {
+                let verb = if res.updated_existing { "已更新" } else { "已添加" };
+                println!(
+                    "{verb}：{} [{:?}] (id={} | manifest={})",
+                    res.app.name,
+                    res.app.kind,
+                    res.app.id,
+                    res.app.manifest_path.as_deref().unwrap_or("-")
+                );
+            }
+        }
+        Some("redetect") => {
+            let target_id = positional.get(1).map(String::as_str);
+            if all_flag || target_id.is_none() {
+                let reg = service.list_registry()?;
+                let mut refreshed = Vec::new();
+                let mut errors = Vec::new();
+                for app in reg.apps {
+                    match service.redetect_app(&app.id) {
+                        Ok(res) => refreshed.push(res.app),
+                        Err(err) => errors.push(format!("{} ({}): {err}", app.name, app.id)),
+                    }
+                }
+                if json_output {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "refreshed": refreshed,
+                            "errors": errors,
+                        }))?
+                    );
+                } else {
+                    println!("已刷新 {} 个应用，失败 {} 个：", refreshed.len(), errors.len());
+                    for app in &refreshed {
+                        let tag = if app.manifest_path.is_some() { " [toml]" } else { "" };
+                        println!("  ✓ {} [{:?}]{}", app.name, app.kind, tag);
+                    }
+                    for err in &errors {
+                        eprintln!("  ✗ {err}");
+                    }
+                }
+                if !errors.is_empty() {
+                    return Ok(ExitCode::from(2));
+                }
+            } else if let Some(id) = target_id {
+                let res = service.redetect_app(id)?;
+                if json_output {
+                    println!("{}", serde_json::to_string_pretty(&res.app)?);
+                } else {
+                    println!(
+                        "已刷新：{} [{:?}] (manifest={})",
+                        res.app.name,
+                        res.app.kind,
+                        res.app.manifest_path.as_deref().unwrap_or("-")
+                    );
                 }
             }
         }

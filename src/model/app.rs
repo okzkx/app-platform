@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// 平台纳管应用的四类明确形态：
-/// - `SourceExe`：带源码的 EXE 工程（如 `F:\okzkx\bevy` -> `target\release\ash_renderer.exe`）
+/// 平台纳管应用的五类明确形态：
+/// - `SourceExe`：带源码的 EXE 工程（如 `D:\Workspace\GithubSelf\bevy` -> `target\release\ash_renderer.exe`）
 /// - `TauriMcp`：已接入统一 SEP-1865 MCP App 协议的 Tauri 应用或本地插件（支持右侧原生内嵌直显）
 /// - `TauriSource`：尚未接入 MCP 协议的自有源码 Tauri 应用（先独立窗口启动 + 进程监控，界面提示最小接入清单）
+/// - `LocalService`：文本驱动的本地服务 / 全栈 Web 工程（如 `pnpm dev` / `node server/index.mjs`，托管进程树、日志与就绪页面直达）
 /// - `DesktopExe`：普通无源码桌面软件（如 `C:\Program Files\Everything\Everything.exe`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +16,7 @@ pub enum AppKind {
     SourceExe,
     TauriMcp,
     TauriSource,
+    LocalService,
     DesktopExe,
 }
 
@@ -24,6 +26,7 @@ impl AppKind {
             Self::SourceExe => "源码 EXE",
             Self::TauriMcp => "Tauri / MCP 内嵌",
             Self::TauriSource => "Tauri 源码",
+            Self::LocalService => "本地服务",
             Self::DesktopExe => "普通软件",
         }
     }
@@ -33,7 +36,36 @@ impl AppKind {
     }
 }
 
-/// 单个应用的启动方案（支持同应用配多套启动目标、参数、工作目录与附加环境变量）。
+/// 声明式本地服务 / Web 应用的快捷页面链接。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppLink {
+    pub label: String,
+    pub url: String,
+}
+
+/// 启动方案就绪后的默认页面打开方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileOpenMode {
+    #[default]
+    None,
+    Browser,
+    Embed,
+}
+
+/// 本地 HTTP 服务 URL 探活结果 DTO。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UrlReadinessDto {
+    pub url: String,
+    pub ready: bool,
+    pub status_code: Option<u16>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+/// 单个应用的启动方案（支持 `.exe` 路径或 `PATH` 命令、参数、工作目录、环境变量与本地服务 URL）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LaunchProfile {
@@ -44,6 +76,12 @@ pub struct LaunchProfile {
     pub working_dir: Option<String>,
     pub env: BTreeMap<String, String>,
     pub hide_console: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_url: Option<String>,
+    #[serde(default)]
+    pub open_mode: ProfileOpenMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<AppLink>,
 }
 
 impl Default for LaunchProfile {
@@ -56,6 +94,9 @@ impl Default for LaunchProfile {
             working_dir: None,
             env: BTreeMap::new(),
             hide_console: false,
+            ready_url: None,
+            open_mode: ProfileOpenMode::None,
+            links: Vec::new(),
         }
     }
 }
@@ -221,6 +262,12 @@ pub struct AppEntry {
     pub added_at: i64,
     pub last_launched_at: Option<i64>,
     pub last_opened_at: Option<i64>,
+    /// 若项目根目录存在 `app-platform.toml`，记录其规范化绝对路径，表明该应用由文本清单驱动。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_path: Option<String>,
+    /// 来自 `app-platform.toml` 的显式技术形态标签（如 `Tauri v2 + MCP`、`Node / TypeScript`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tech: Option<String>,
     /// 按产物标签记录最近一次构建成功验证时的源码状态签名（仅存于私有清册，绝不写入外部仓库），
     /// 解决增量构建按 SHA-256 命中缓存跳过重写产物后因 git merge/checkout 刷新文件时间戳导致的误报死循环。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -249,6 +296,8 @@ impl Default for AppEntry {
             added_at: 0,
             last_launched_at: None,
             last_opened_at: None,
+            manifest_path: None,
+            tech: None,
             verified_artifact_sigs: BTreeMap::new(),
         }
     }
@@ -278,6 +327,9 @@ impl AppEntry {
             working_dir: Some(self.root_path.clone()),
             env: BTreeMap::new(),
             hide_console: false,
+            ready_url: None,
+            open_mode: ProfileOpenMode::None,
+            links: Vec::new(),
         }
     }
 }
@@ -291,9 +343,17 @@ pub struct DetectedAppCandidate {
     pub root_path: String,
     pub entry_path: String,
     pub candidate_exes: Vec<String>,
+    #[serde(default)]
+    pub profiles: Vec<LaunchProfile>,
     pub build_config: Option<BuildConfig>,
     pub mcp: Option<McpMeta>,
     pub pe_meta: PeMetadata,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tech: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub reason: String,
     pub already_added: bool,
 }

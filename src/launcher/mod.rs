@@ -6,8 +6,8 @@ pub use builder::{BuildJobSnapshot, BuildJobState, BuildRunner, kill_pid_tree};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, ErrorKind, Read};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -16,6 +16,8 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+use crate::detector::freshness::find_executable_in_path;
+use crate::launcher::builder::build_os_command;
 use crate::model::{AppEntry, LaunchProfile};
 use crate::storage::normalize_path_str;
 
@@ -194,34 +196,77 @@ impl AppLauncher {
         }
     }
 
-    /// 按选定启动方案安全启动目标可执行文件，并挂载异步 `stdout`/`stderr` 读取线程进入环形缓冲。
+    /// 按选定启动方案安全启动目标程序或文本驱动命令（兼容本地 `.exe` 路径与系统 `PATH` 命令如 `pnpm`/`node`/`python`），
+    /// 并挂载异步 `stdout`/`stderr` 读取线程进入环形缓冲。
     pub fn launch_app(
         &self,
         app: &AppEntry,
         profile_id: Option<&str>,
     ) -> Result<LaunchedInstance> {
         let profile = resolve_profile(app, profile_id);
-        let exe_path = normalize_path_str(&profile.exe_path);
-        if exe_path.is_empty() {
-            bail!("应用「{}」尚未配置可执行的 .exe 路径", app.name);
-        }
-        let exe = Path::new(&exe_path);
-        if !exe.is_file() {
-            bail!("目标可执行文件不存在：{exe_path}（请先检查路径或重新构建）");
+        let raw_cmd = profile.exe_path.trim();
+        if raw_cmd.is_empty() {
+            bail!("应用「{}」尚未配置可执行的启动命令或 .exe 路径", app.name);
         }
 
-        let work_dir = profile
+        let root_dir = Path::new(&app.root_path);
+        let looks_like_path = raw_cmd.starts_with("./")
+            || raw_cmd.starts_with(".\\")
+            || raw_cmd.starts_with("../")
+            || raw_cmd.starts_with("..\\")
+            || raw_cmd.contains('/')
+            || raw_cmd.contains('\\');
+
+        let resolved_program = if looks_like_path {
+            let p = Path::new(raw_cmd);
+            let abs = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                root_dir.join(raw_cmd.trim_start_matches("./").trim_start_matches(".\\"))
+            };
+            let norm = normalize_path_str(&abs);
+            if !Path::new(&norm).is_file() {
+                bail!("目标可执行文件不存在：{norm}（请先检查 app-platform.toml 或重新构建）");
+            }
+            norm
+        } else {
+            let prog = raw_cmd.to_string();
+            let is_pwsh_fallback = cfg!(target_os = "windows")
+                && (prog.eq_ignore_ascii_case("pwsh") || prog.eq_ignore_ascii_case("pwsh.exe"))
+                && find_executable_in_path("powershell");
+            if !is_pwsh_fallback && !find_executable_in_path(&prog) {
+                bail!("在系统 PATH 中未找到启动命令「{prog}」，请检查环境或 app-platform.toml 配置");
+            }
+            prog
+        };
+
+        let work_dir: Option<PathBuf> = profile
             .working_dir
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(Path::new)
+            .map(|wd| {
+                let p = Path::new(wd);
+                if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    root_dir.join(wd.trim_start_matches("./").trim_start_matches(".\\"))
+                }
+            })
             .filter(|p| p.is_dir())
-            .or_else(|| exe.parent().filter(|p| p.is_dir()));
+            .or_else(|| {
+                if root_dir.is_dir() {
+                    Some(root_dir.to_path_buf())
+                } else {
+                    Path::new(&resolved_program)
+                        .parent()
+                        .filter(|p| p.is_dir())
+                        .map(Path::to_path_buf)
+                }
+            });
 
-        let mut cmd = Command::new(exe);
-        cmd.args(&profile.args);
-        if let Some(wd) = work_dir {
+        let mut cmd = build_os_command(&resolved_program, &profile.args);
+        if let Some(ref wd) = work_dir {
             cmd.current_dir(wd);
         }
         for (k, v) in &profile.env {
@@ -240,9 +285,15 @@ impl AppLauncher {
             }
         }
 
+        let cmd_display = if profile.args.is_empty() {
+            resolved_program.clone()
+        } else {
+            format!("{} {}", resolved_program, profile.args.join(" "))
+        };
+
         let mut child = cmd
             .spawn()
-            .with_context(|| format!("启动程序失败：{exe_path}"))?;
+            .with_context(|| format!("启动程序失败：{cmd_display}"))?;
         let pid = child.id();
 
         let inst = LaunchedInstance {
@@ -250,7 +301,7 @@ impl AppLauncher {
             app_id: app.id.clone(),
             profile_id: profile.id.clone(),
             profile_name: profile.name.clone(),
-            exe_path: exe_path.clone(),
+            exe_path: resolved_program.clone(),
             started_at: Utc::now().timestamp(),
         };
         self.register_external_launched(inst.clone());
@@ -260,7 +311,7 @@ impl AppLauncher {
             LogStream::System,
             format!(
                 "已启动「{}」[方案：{}，PID：{}] -> {}",
-                app.name, profile.name, pid, exe_path
+                app.name, profile.name, pid, cmd_display
             ),
         );
 
@@ -483,6 +534,7 @@ mod tests {
                 working_dir: Some(r"C:\Windows\System32".to_string()),
                 env: Default::default(),
                 hide_console: true,
+                ..Default::default()
             }],
             active_profile_id: Some("echo".to_string()),
             ..Default::default()

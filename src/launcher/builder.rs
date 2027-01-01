@@ -646,7 +646,14 @@ fn command_needs_node_deps(program: &str, args: &[String]) -> bool {
 }
 
 /// 快速检查仓库 `package.json` 声明的依赖是否已安装在 `node_modules/` 中（< 1ms 纯文件系统探测）。
+/// 若仓库使用 pnpm / yarn（含 `pnpm-lock.yaml` / `yarn.lock`），跳过 `npm install` 补装以防破坏 workspace 依赖树。
 pub(crate) fn find_missing_node_deps(work_dir: &Path) -> Vec<String> {
+    if work_dir.join("pnpm-lock.yaml").is_file()
+        || work_dir.join("pnpm-workspace.yaml").is_file()
+        || work_dir.join("yarn.lock").is_file()
+    {
+        return Vec::new();
+    }
     let pkg_path = work_dir.join("package.json");
     let Ok(raw) = fs::read_to_string(&pkg_path) else {
         return Vec::new();
@@ -692,21 +699,28 @@ pub(crate) fn find_missing_node_deps(work_dir: &Path) -> Vec<String> {
     missing
 }
 
-/// 在 Windows 上自动兼容 `npm`/`pnpm`/`yarn` 等 `.cmd` 脚本命令，其他命令直接执行。
-fn build_os_command(program: &str, args: &[String]) -> Command {
+/// 在 Windows 上自动兼容 `npm`/`pnpm`/`yarn`/`npx` 等 `.cmd` 脚本命令，以及缺失 `pwsh` 时回退 `powershell`，其他命令直接执行。
+pub(crate) fn build_os_command(program: &str, args: &[String]) -> Command {
+    let effective_prog: &str = if cfg!(target_os = "windows")
+        && (program.eq_ignore_ascii_case("pwsh") || program.eq_ignore_ascii_case("pwsh.exe"))
+    {
+        preferred_powershell_cmd()
+    } else {
+        program
+    };
     #[cfg(target_os = "windows")]
     {
-        let lower = program.to_ascii_lowercase();
+        let lower = effective_prog.to_ascii_lowercase();
         if matches!(lower.as_str(), "npm" | "npx" | "pnpm" | "yarn")
             || lower.ends_with(".cmd")
             || lower.ends_with(".bat")
         {
             let mut cmd = Command::new("cmd.exe");
-            cmd.arg("/C").arg(program).args(args);
+            cmd.arg("/C").arg(effective_prog).args(args);
             return cmd;
         }
     }
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(effective_prog);
     cmd.args(args);
     cmd
 }

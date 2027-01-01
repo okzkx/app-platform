@@ -5,9 +5,9 @@ pub mod prefs;
 pub mod process;
 
 pub use app::{
-    AppEntry, AppKind, AppReadmeAssetDto, AppReadmeDto, AppRegistryData, ArtifactCheckItem,
-    BuildConfig, BuildFreshnessStatus, BuildPreset, DetectedAppCandidate, FreshnessInfo,
-    LaunchProfile, McpMeta, PeMetadata, WorkSet,
+    AppEntry, AppKind, AppLink, AppReadmeAssetDto, AppReadmeDto, AppRegistryData,
+    ArtifactCheckItem, BuildConfig, BuildFreshnessStatus, BuildPreset, DetectedAppCandidate,
+    FreshnessInfo, LaunchProfile, McpMeta, PeMetadata, ProfileOpenMode, UrlReadinessDto, WorkSet,
 };
 pub use prefs::{
     AppPreferences, DEFAULT_UPDATE_PROXY, DisplayRect, ExitProcessPolicy, MainView, McpDataDirMode,
